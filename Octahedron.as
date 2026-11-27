@@ -24,12 +24,12 @@
 		private static const WAVE_SPEED: Number = 3;        // rad/s
 		private static const SPIN_SPEED: Number = 2;        // rad/s, both rotation modes
 
-		// Hit reaction. A hit projectile slows down, so it stays on screen HIT_LINGER times longer before it despawns;
-		// the scale rates are divided by the same factor, so the final size at despawn does not change.
-		// scale ~ exp(rate * t), frame-rate independent.
+		// Hit reaction. A hit projectile slows down, so it stays on screen HIT_LINGER times longer before it despawns.
+		// Its scale follows the path from the hit point to DESPAWN_Z, not time: scale = MODEL_SCALE * ratio^progress.
+		// So the size at despawn is always MODEL_SCALE * ratio, whatever the speed, level, frame rate or hit distance.
 		private static const HIT_LINGER: Number = 1.5;
-		private static const HIT_GROW_RATE: Number = 4.5 / HIT_LINGER;   // breakable, 1/s
-		private static const HIT_SHRINK_RATE: Number = -3.5 / HIT_LINGER; // wrong hit, 1/s
+		private static const HIT_GROW_RATIO: Number = 6;     // breakable
+		private static const HIT_SHRINK_RATIO: Number = 0.25; // wrong hit
 
 		// Truncated octahedron: all permutations of (0, +-1, +-2).
 		private static const MODEL_VERTICES: Array = [
@@ -63,7 +63,8 @@
 		private var edgeColor: uint;
 
 		private var scale: Number = MODEL_SCALE;
-		private var hitRate: Number = 0;
+		private var hitRatio: Number = 1;
+		private var hitZ: Number;
 
 		private var isWaving: Boolean;
 		private var wavePhase: Number = Math.random() * Math.PI * 2;
@@ -109,22 +110,24 @@
 		/** Called once when the player touches this projectile; starts the grow (good) or shrink (bad) animation. */
 		public function hit(): void {
 			collided = true;
+			hitZ = location.z;
 			velocityZ /= HIT_LINGER;
 			if (isBreakable) {
-				hitRate = HIT_GROW_RATE;
+				hitRatio = HIT_GROW_RATIO;
 			} else {
-				hitRate = HIT_SHRINK_RATE;
+				hitRatio = HIT_SHRINK_RATIO;
 				edgeColor = GameConfig.TERTIARY_COLOR;
 			}
 		}
 
 		/** Advances the simulation by dt milliseconds and redraws. */
 		public function update(dt: int): void {
-			if (collided) {
-				scale *= Math.exp(hitRate * dt / 1000);
-			}
-
 			location.z += dt * velocityZ / 1000;
+
+			if (collided) {
+				var progress: Number = (hitZ - location.z) / Math.max(1, hitZ - GameConfig.DESPAWN_Z);
+				scale = MODEL_SCALE * Math.pow(hitRatio, Math.min(1, Math.max(0, progress)));
+			}
 			depth = location.z;
 
 			if (isWaving) {
