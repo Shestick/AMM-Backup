@@ -15,6 +15,8 @@ package {
 		private static const SHADOW_ALPHA: Number = 0.75;
 
 		public var sprite: Hero = new Hero();
+		/** View depth of the sprite centre, for draw order. Valid after draw(). */
+		public var depth: Number = 0;
 
 		/** Position on the ground track (without the jump). */
 		private var position: Vec3 = new Vec3(GameConfig.laneX(0), GameConfig.PLAYER_Y, GameConfig.PLAYER_Z);
@@ -84,22 +86,27 @@ package {
 			sprite.showLane(currentLane);
 		}
 
-		/** Places and scales the sprite and draws the shadow line on the floor. */
+		/** Places and scales the sprite (a billboard) and draws the shadow line; both hidden behind the camera. */
 		public function draw(): void {
-			camera.projectXYZ(x, y, z, tmpPoint);
-			sprite.x = tmpPoint.x;
-			sprite.y = tmpPoint.y;
+			depth = camera.depthOfXYZ(x, y, z);
+			sprite.visible = camera.projectXYZ(x, y, z, tmpPoint);
+			if (sprite.visible) {
+				sprite.x = tmpPoint.x;
+				sprite.y = tmpPoint.y;
+				var scale: Number = (GameConfig.PLAYER_WIDTH / SPRITE_SIZE) * camera.focal / depth;
+				sprite.scaleX = scale;
+				sprite.scaleY = scale;
+			}
 
-			var scale: Number = (GameConfig.PLAYER_WIDTH / SPRITE_SIZE) * camera.scaleAt(position.z);
-			sprite.scaleX = scale;
-			sprite.scaleY = scale;
-
+			// Shadow line: drawn only when both ends are in front of the camera (it is short; no clipping needed).
 			var halfWidth: Number = GameConfig.PLAYER_WIDTH / 2;
 			shadow.clear();
+			if (!camera.projectXYZ(position.x - halfWidth, GameConfig.FLOOR_Y, position.z, tmpPoint)) return;
+			var startX: Number = tmpPoint.x;
+			var startY: Number = tmpPoint.y;
+			if (!camera.projectXYZ(position.x + halfWidth, GameConfig.FLOOR_Y, position.z, tmpPoint)) return;
 			shadow.lineStyle(1, GameConfig.PRIMARY_COLOR, SHADOW_ALPHA);
-			camera.projectXYZ(position.x - halfWidth, GameConfig.FLOOR_Y, position.z, tmpPoint);
-			shadow.moveTo(tmpPoint.x, tmpPoint.y);
-			camera.projectXYZ(position.x + halfWidth, GameConfig.FLOOR_Y, position.z, tmpPoint);
+			shadow.moveTo(startX, startY);
 			shadow.lineTo(tmpPoint.x, tmpPoint.y);
 		}
 	}

@@ -68,12 +68,19 @@ package {
 			}
 		}
 
-		/** Moves every projectile by dt ms and returns the ones past DESPAWN_Z to the pool. */
+		/** Moves every projectile by dt ms and returns the ones past DESPAWN_Z to the pool. Does not draw (see render). */
 		public function update(dt: Number): void {
 			for (var i: int = active.length - 1; i >= 0; i--) {
 				var octa: Octahedron = active[i];
 				octa.update(dt);
 				if (octa.location.z < GameConfig.DESPAWN_Z) release(i);
+			}
+		}
+
+		/** Redraws every live projectile (also while paused, when the camera moves). */
+		public function render(): void {
+			for (var i: int = 0; i < active.length; i++) {
+				active[i].render();
 			}
 		}
 

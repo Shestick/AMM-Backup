@@ -58,7 +58,7 @@
 		private static const DOT_COMMANDS: Vector.<int> = buildDotCommands();
 
 		public var location: Vec3 = new Vec3();
-		/** Sort key for draw order: view depth (camera looks along +z, so this is location.z). */
+		/** Sort key for draw order: view depth of the centre, updated by render(). */
 		public var depth: Number;
 		public var isBreakable: Boolean;
 
@@ -90,7 +90,9 @@
 		private var dotData: Vector.<Number> = new Vector.<Number>(VERTEX_COUNT * 10, true);  // 5 points per square
 		private var edgeCommands: Vector.<int> = new Vector.<int>(EDGE_COUNT * 2, true);      // MOVE_TO, LINE_TO per edge
 		private var edgeData: Vector.<Number> = new Vector.<Number>(EDGE_COUNT * 4, true);
+		private var viewXYZ: Vector.<Number> = new Vector.<Number>(VERTEX_COUNT * 3, true); // view space, for edge clipping
 		private var worldVertex: Vec3 = new Vec3();
+		private var viewVertex: Vec3 = new Vec3();
 		private var screenPoint: Point = new Point();
 
 		/** Allocates the buffers only; the projectile is set up by reset() each time it is taken from the pool. */
@@ -101,7 +103,7 @@
 			}
 		}
 
-		/** (Re)initializes every piece of state for a fresh flight from (x, y, z), then draws it. No allocation. */
+		/** (Re)initializes every piece of state for a fresh flight from (x, y, z). No allocation. */
 		public function reset(x: Number, y: Number, z: Number, color: uint, difficulty: DifficultyManager): void {
 			location.set(x, y, z);
 			depth = z;
@@ -125,7 +127,6 @@
 			rotationAxis.normalize();
 
 			updateAlpha();
-			draw();
 		}
 
 		/** True once the player has touched it; a hit projectile no longer collides. */
@@ -151,10 +152,9 @@
 			}
 		}
 
-		/** Advances the simulation by dt milliseconds and redraws. */
+		/** Advances the simulation by dt milliseconds. Drawing is separate (render), so a paused game can still be redrawn. */
 		public function update(dt: Number): void {
 			location.z += dt * velocityZ / 1000;
-			depth = location.z;
 
 			if (_isHit) {
 				var progress: Number = (hitZ - location.z) / Math.max(1, hitZ - GameConfig.DESPAWN_Z);
@@ -176,7 +176,6 @@
 			}
 
 			updateAlpha();
-			draw();
 		}
 
 		/** Fade in after spawning, full opacity until the player, fade out between the player and DESPAWN_Z. */
@@ -191,7 +190,9 @@
 			}
 		}
 
-		private function draw(): void {
+		/** Redraws the projectile for the camera's current position and orientation; updates depth. */
+		public function render(): void {
+			depth = camera.depthOfXYZ(location.x, location.y, location.z);
 			graphics.clear();
 			rotateVertices();
 
@@ -231,9 +232,16 @@
 			for (var i: int = 0; i < VERTEX_COUNT; i++) {
 				var r: Vec3 = rotatedVertices[i];
 				worldVertex.set(cx + r.x * scale, flattenY ? cy : cy + r.y * scale, cz + r.z * scale);
-				pointVisible[i] = camera.project(worldVertex, screenPoint);
-				screenXY[i * 2] = screenPoint.x;
-				screenXY[i * 2 + 1] = screenPoint.y;
+				camera.toView(worldVertex, viewVertex);
+				viewXYZ[i * 3] = viewVertex.x;
+				viewXYZ[i * 3 + 1] = viewVertex.y;
+				viewXYZ[i * 3 + 2] = viewVertex.z;
+				pointVisible[i] = viewVertex.z > camera.near;
+				if (pointVisible[i]) {
+					camera.viewToScreen(viewVertex.x, viewVertex.y, viewVertex.z, screenPoint);
+					screenXY[i * 2] = screenPoint.x;
+					screenXY[i * 2 + 1] = screenPoint.y;
+				}
 			}
 		}
 
@@ -260,21 +268,47 @@
 		}
 
 		/**
-		 * All edges in one drawPath with the current line style. An edge with a vertex behind the near plane
-		 * gets MOVE_TO instead of LINE_TO, so it draws nothing (proper clipping comes with the free camera).
+		 * All edges in one drawPath with the current line style. Edges are clipped against the near plane:
+		 * an edge with one vertex behind it is cut at the plane, an edge with both behind draws nothing (MOVE_TO).
 		 */
 		private function drawEdges(): void {
 			for (var j: int = 0; j < EDGE_COUNT; j++) {
 				var a: int = EDGES[j * 2];
 				var b: int = EDGES[j * 2 + 1];
+				var visibleA: Boolean = pointVisible[a];
+				var visibleB: Boolean = pointVisible[b];
+
 				edgeCommands[j * 2] = GraphicsPathCommand.MOVE_TO;
-				edgeCommands[j * 2 + 1] = (pointVisible[a] && pointVisible[b]) ? GraphicsPathCommand.LINE_TO : GraphicsPathCommand.MOVE_TO;
-				edgeData[j * 4]     = screenXY[a * 2];
-				edgeData[j * 4 + 1] = screenXY[a * 2 + 1];
-				edgeData[j * 4 + 2] = screenXY[b * 2];
-				edgeData[j * 4 + 3] = screenXY[b * 2 + 1];
+				edgeCommands[j * 2 + 1] = (visibleA || visibleB) ? GraphicsPathCommand.LINE_TO : GraphicsPathCommand.MOVE_TO;
+
+				if (visibleA && visibleB) {
+					setEdgeEnd(j * 4, a);
+					setEdgeEnd(j * 4 + 2, b);
+				} else if (visibleA) {
+					setEdgeEnd(j * 4, a);
+					setClippedEnd(j * 4 + 2, a, b);
+				} else if (visibleB) {
+					setClippedEnd(j * 4, b, a);
+					setEdgeEnd(j * 4 + 2, b);
+				}
+				// both hidden: MOVE_TO + MOVE_TO, the data is never drawn
 			}
 			graphics.drawPath(edgeCommands, edgeData);
+		}
+
+		private function setEdgeEnd(k: int, vertex: int): void {
+			edgeData[k] = screenXY[vertex * 2];
+			edgeData[k + 1] = screenXY[vertex * 2 + 1];
+		}
+
+		/** Screen position where the edge from `inside` (in front of the near plane) to `outside` crosses the plane. */
+		private function setClippedEnd(k: int, inside: int, outside: int): void {
+			var ix: Number = viewXYZ[inside * 3], iy: Number = viewXYZ[inside * 3 + 1], iz: Number = viewXYZ[inside * 3 + 2];
+			var ox: Number = viewXYZ[outside * 3], oy: Number = viewXYZ[outside * 3 + 1], oz: Number = viewXYZ[outside * 3 + 2];
+			var t: Number = (iz - camera.near) / (iz - oz);
+			camera.viewToScreen(ix + t * (ox - ix), iy + t * (oy - iy), camera.near, screenPoint);
+			edgeData[k] = screenPoint.x;
+			edgeData[k + 1] = screenPoint.y;
 		}
 
 		private static function buildDotCommands(): Vector.<int> {

@@ -35,6 +35,13 @@
 
 		private static const MUSIC_VOLUME: Number = 0.25;
 
+		/**
+		 * Free-fly camera (proof of concept): drag with the left mouse button to look around; W/S forward/back and
+		 * A/D left/right relative to the view; E/Q up/down along the world vertical; R resets position and rotation.
+		 */
+		private static const CAMERA_FLY_SPEED: Number = 1500;      // world units / s
+		private static const MOUSE_SENSITIVITY: Number = 0.005;    // radians per pixel of mouse movement
+
 		// Effects symbol frames
 		private static const EFFECT_BONUS_LIFE: int = 2;
 		private static const EFFECT_LOST_LIFE: int = 3;
@@ -90,10 +97,10 @@
 			addChild(worldLayer);
 			worldLayer.addChild(player.sprite);
 
+			resetCamera();
 			player.update(0, difficulty.playerSnapRate);
-			player.draw();
 			updateHud();
-			Floor.draw(backgroundLayer.graphics, camera);
+			render();
 		}
 
 		private function gameLoop(e: Event): void {
@@ -103,10 +110,21 @@
 			lastTime = now;
 
 			handleInput();
-			if (gameMode != MODE_PLAY) return;
+			flyCamera(dt); // works while paused too
 
+			if (gameMode == MODE_PLAY) {
+				simulate(dt);
+				if (gameOver) {
+					endGame(gameWon);
+					return;
+				}
+			}
+			render();
+		}
+
+		/** One step of the game itself; skipped while paused. */
+		private function simulate(dt: Number): void {
 			player.update(dt, difficulty.playerSnapRate);
-			player.draw();
 			bakedEffects.update(dt);
 
 			timeSinceLastSpawn += dt;
@@ -117,11 +135,43 @@
 
 			projectiles.update(dt);
 			checkCollisions();
-			if (gameOver) {
-				endGame(gameWon);
-				return;
+		}
+
+		/** Draws everything for the current camera; runs every frame, paused or not. */
+		private function render(): void {
+			// Everything stands on the floor, so seen from below the floor must cover it: draw the floor last.
+			if (camera.position.y < GameConfig.FLOOR_Y) {
+				addChild(backgroundLayer); // our layers are the topmost children: this puts the floor over the world
+			} else if (getChildIndex(backgroundLayer) > getChildIndex(shadowLayer)) {
+				setChildIndex(backgroundLayer, getChildIndex(shadowLayer)); // back under the shadows and the world
 			}
+			Floor.draw(backgroundLayer.graphics, camera);
+			player.draw();
+			projectiles.render();
 			sortWorld();
+		}
+
+		private function flyCamera(dt: Number): void {
+			if (input.consumePresses(Keyboard.R) > 0) resetCamera();
+
+			// Mouse right = turn right, mouse down = look down.
+			camera.rotate(input.consumeDragX() * MOUSE_SENSITIVITY, -input.consumeDragY() * MOUSE_SENSITIVITY);
+
+			var step: Number = CAMERA_FLY_SPEED * dt / 1000;
+			var side: Number = (input.isDown(Keyboard.D) ? 1 : 0) - (input.isDown(Keyboard.A) ? 1 : 0);
+			var vertical: Number = (input.isDown(Keyboard.E) ? 1 : 0) - (input.isDown(Keyboard.Q) ? 1 : 0);
+			var ahead: Number = (input.isDown(Keyboard.W) ? 1 : 0) - (input.isDown(Keyboard.S) ? 1 : 0);
+			var f: Vec3 = camera.forward;
+			var r: Vec3 = camera.right;
+			camera.move(
+				(r.x * side + f.x * ahead) * step,
+				(r.y * side + f.y * ahead + vertical) * step,
+				(r.z * side + f.z * ahead) * step);
+		}
+
+		private function resetCamera(): void {
+			camera.position.set(0, 0, GameConfig.CAMERA_Z);
+			camera.setRotation(0, 0);
 		}
 
 		/** Space toggles pause (an odd number of presses this frame); arrows move only while playing. */
@@ -167,7 +217,7 @@
 			var index: int = 0;
 			var playerPlaced: Boolean = false;
 			for (var i: int = 0; i < list.length; i++) {
-				if (!playerPlaced && list[i].depth < player.z) {
+				if (!playerPlaced && list[i].depth < player.depth) {
 					placeChild(player.sprite, index++);
 					playerPlaced = true;
 				}

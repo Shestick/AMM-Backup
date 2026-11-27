@@ -37,11 +37,11 @@ Summary of design and technical decisions agreed so far. Read before working on 
 9. Measure before optimizing further: `getTimer()` around transform / draw / collisions; budget is 16.6 ms per frame.
 
 ## Postponed (discuss with the user first)
-- **Camera.**
+- **Camera.** DONE as a proof of concept in OctaHero (free fly + mouse look); how it works is in `REFACTOR_LOG.md`, "Функция 2". Original notes:
   - View transform = inverse of the camera transform (conjugate quaternion).
   - Multiplication order: yaw in world axes (`deltaQ × orientation`), pitch in local axes (`orientation × deltaQ`).
   - Currently `orientation.multiply(deltaQ)` = `orientation × deltaQ`, a local rotation.
-- **Near-plane clipping**, in camera space before projection.
+- **Near-plane clipping**, in camera space before projection. DONE for polygons (floor) and edges (projectiles); triangles/fill not yet. Original notes:
   - Edges: replace the point behind the camera with `A + t(B−A)`, `t = (near − zA)/(zB − zA)`.
   - Polygons: Sutherland–Hodgman against one plane; a triangle with one vertex behind becomes a quad (2 triangles).
   - Do back-face culling before clipping; compute sort depth from the clipped polygon.
