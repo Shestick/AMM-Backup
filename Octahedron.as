@@ -1,17 +1,16 @@
 ﻿package {
 
+	import flash.display.GraphicsPathCommand;
+	import flash.display.GraphicsPathWinding;
 	import flash.display.Sprite;
-	import flash.events.Event;
 	import flash.geom.Point;
 
 	/**
 	 * Projectile: a wireframe truncated octahedron (24 vertices, 36 edges) with a floor shadow.
-	 * Holds its own motion, rotation and drawing; Main drives it through update().
+	 * Holds its own motion, rotation and drawing; Main drives it through update() and checks collisions.
+	 * No allocation after construction.
 	 */
 	public class Octahedron extends Sprite {
-
-		/** Dispatched every update while the projectile is inside the player's collision window. */
-		public static const IN_INTERACT_ZONE: String = "inInteractZone";
 
 		private static const VERTEX_SIZE: Number = 3;
 		private static const EDGE_THICKNESS: Number = 2;
@@ -19,6 +18,7 @@
 		private static const SHADOW_ALPHA: Number = 0.2;
 
 		private static const MODEL_SCALE: Number = 60;      // world units per model unit
+
 		private static const SPEED_VARIANCE: Number = 0.05; // +-5% per projectile
 		private static const WAVE_AMPLITUDE: Number = 25;   // world units
 		private static const WAVE_SPEED: Number = 3;        // rad/s
@@ -32,32 +32,38 @@
 		private static const HIT_SHRINK_RATIO: Number = 0.25; // wrong hit
 
 		// Truncated octahedron: all permutations of (0, +-1, +-2).
-		private static const MODEL_VERTICES: Array = [
+		private static const MODEL_VERTICES: Vector.<Vec3> = Vector.<Vec3>([
 			new Vec3(0, 1, 2), new Vec3(0, 1, -2), new Vec3(0, -1, 2), new Vec3(0, -1, -2),
 			new Vec3(0, 2, 1), new Vec3(0, 2, -1), new Vec3(0, -2, 1), new Vec3(0, -2, -1),
 			new Vec3(1, 0, 2), new Vec3(1, 0, -2), new Vec3(-1, 0, 2), new Vec3(-1, 0, -2),
 			new Vec3(2, 0, 1), new Vec3(2, 0, -1), new Vec3(-2, 0, 1), new Vec3(-2, 0, -1),
 			new Vec3(1, 2, 0), new Vec3(1, -2, 0), new Vec3(-1, 2, 0), new Vec3(-1, -2, 0),
 			new Vec3(2, 1, 0), new Vec3(2, -1, 0), new Vec3(-2, 1, 0), new Vec3(-2, -1, 0)
-		];
+		]);
 
 		// Pairs of vertex indices.
-		private static const EDGES: Array = [
+		private static const EDGES: Vector.<int> = Vector.<int>([
 			0, 4, 0, 8, 0, 10, 1, 5, 1, 9, 1, 11,
 			2, 6, 2, 8, 2, 10, 3, 7, 3, 9, 3, 11,
 			4, 16, 4, 18, 5, 16, 5, 18, 6, 17, 6, 19,
 			7, 17, 7, 19, 8, 12, 9, 13, 10, 14, 11, 15,
 			12, 20, 12, 21, 13, 20, 13, 21, 14, 22, 14, 23,
 			15, 22, 15, 23, 16, 20, 17, 21, 18, 22, 19, 23
-		];
+		]);
+
+		private static const VERTEX_COUNT: int = MODEL_VERTICES.length;
+		private static const EDGE_COUNT: int = EDGES.length / 2;
+
+		// drawPath commands for the vertex dots: one closed square per vertex. Shared, never modified.
+		private static const DOT_COMMANDS: Vector.<int> = buildDotCommands();
 
 		public var location: Vec3;
-		/** Sort key for draw order (= location.z). */
+		/** Sort key for draw order: view depth (camera looks along +z, so this is location.z). */
 		public var depth: Number;
 		public var isBreakable: Boolean = false;
 
 		private var camera: Camera;
-		private var collided: Boolean = false;
+		private var _isHit: Boolean = false;
 		private var baseY: Number;
 		private var velocityZ: Number;
 		private var edgeColor: uint;
@@ -74,13 +80,18 @@
 
 		private var isFreeRotating: Boolean;
 		private var orientation: Quaternion = new Quaternion();
-		private var rotationAxis: Vec3;
+		private var rotationAxis: Vec3;                     // unit length
+		private var deltaRotation: Quaternion = new Quaternion();
 
-		// Per-vertex buffers, allocated once.
-		private var rotatedVertices: Vector.<Vec3> = new Vector.<Vec3>(MODEL_VERTICES.length, true);
-		private var screenPoints: Vector.<Point> = new Vector.<Point>(MODEL_VERTICES.length, true);
-		private var pointVisible: Vector.<Boolean> = new Vector.<Boolean>(MODEL_VERTICES.length, true);
+		// Per-vertex and per-edge buffers, allocated once.
+		private var rotatedVertices: Vector.<Vec3> = new Vector.<Vec3>(VERTEX_COUNT, true);
+		private var screenXY: Vector.<Number> = new Vector.<Number>(VERTEX_COUNT * 2, true); // [x0, y0, x1, y1, ...]
+		private var pointVisible: Vector.<Boolean> = new Vector.<Boolean>(VERTEX_COUNT, true);
+		private var dotData: Vector.<Number> = new Vector.<Number>(VERTEX_COUNT * 10, true);  // 5 points per square
+		private var edgeCommands: Vector.<int> = new Vector.<int>(EDGE_COUNT * 2, true);      // MOVE_TO, LINE_TO per edge
+		private var edgeData: Vector.<Number> = new Vector.<Number>(EDGE_COUNT * 4, true);
 		private var worldVertex: Vec3 = new Vec3();
+		private var screenPoint: Point = new Point();
 
 		public function Octahedron(camera: Camera, difficulty: DifficultyManager, start: Vec3, color: uint) {
 			this.camera = camera;
@@ -93,13 +104,19 @@
 			isRotating = difficulty.isRotating;
 			isFreeRotating = difficulty.isFreeRotating;
 			rotationAxis = new Vec3(Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1);
+			rotationAxis.normalize();
 
-			for (var i: int = 0; i < MODEL_VERTICES.length; i++) {
+			for (var i: int = 0; i < VERTEX_COUNT; i++) {
 				rotatedVertices[i] = new Vec3();
-				screenPoints[i] = new Point();
 			}
 
+			updateAlpha();
 			draw();
+		}
+
+		/** True once the player has touched it; a hit projectile no longer collides. */
+		public function get isHit(): Boolean {
+			return _isHit;
 		}
 
 		public function setBreakable(): void {
@@ -109,7 +126,7 @@
 
 		/** Called once when the player touches this projectile; starts the grow (good) or shrink (bad) animation. */
 		public function hit(): void {
-			collided = true;
+			_isHit = true;
 			hitZ = location.z;
 			velocityZ /= HIT_LINGER;
 			if (isBreakable) {
@@ -121,14 +138,14 @@
 		}
 
 		/** Advances the simulation by dt milliseconds and redraws. */
-		public function update(dt: int): void {
+		public function update(dt: Number): void {
 			location.z += dt * velocityZ / 1000;
+			depth = location.z;
 
-			if (collided) {
+			if (_isHit) {
 				var progress: Number = (hitZ - location.z) / Math.max(1, hitZ - GameConfig.DESPAWN_Z);
 				scale = MODEL_SCALE * Math.pow(hitRatio, Math.min(1, Math.max(0, progress)));
 			}
-			depth = location.z;
 
 			if (isWaving) {
 				wavePhase += dt * WAVE_SPEED / 1000;
@@ -140,28 +157,46 @@
 			}
 
 			if (isFreeRotating) {
-				orientation.multiply(Quaternion.fromAxisAngle(rotationAxis, SPIN_SPEED * dt / 1000));
+				deltaRotation.setAxisAngle(rotationAxis, SPIN_SPEED * dt / 1000);
+				orientation.multiply(deltaRotation);
 			}
 
+			updateAlpha();
 			draw();
+		}
 
-			if (Math.abs(location.z - GameConfig.PLAYER_Z) <= GameConfig.INTERACT_HALF_DEPTH) {
-				dispatchEvent(new Event(IN_INTERACT_ZONE));
+		/** Fade in after spawning, full opacity until the player, fade out between the player and DESPAWN_Z. */
+		private function updateAlpha(): void {
+			var z: Number = location.z;
+			if (z > GameConfig.FADE_IN_END_Z) {
+				alpha = Math.max(0, Math.min(1, (z - GameConfig.SPAWN_Z) / (GameConfig.FADE_IN_END_Z - GameConfig.SPAWN_Z)));
+			} else if (z < GameConfig.PLAYER_Z) {
+				alpha = Math.max(0, (z - GameConfig.DESPAWN_Z) / (GameConfig.PLAYER_Z - GameConfig.DESPAWN_Z));
+			} else {
+				alpha = 1;
 			}
 		}
 
 		private function draw(): void {
 			graphics.clear();
 			rotateVertices();
-			drawMesh();
-			drawShadow();
+
+			projectVertices(location.x, location.y, location.z, false);
+			drawDots();
+			graphics.lineStyle(EDGE_THICKNESS, edgeColor);
+			drawEdges();
+
+			// Shadow: the same mesh flattened onto the floor directly below it.
+			projectVertices(location.x, GameConfig.FLOOR_Y, location.z, true);
+			graphics.lineStyle(SHADOW_THICKNESS, edgeColor, SHADOW_ALPHA);
+			drawEdges();
 		}
 
 		private function rotateVertices(): void {
 			var cosA: Number = Math.cos(rotationAngle);
 			var sinA: Number = Math.sin(rotationAngle);
 
-			for (var i: int = 0; i < MODEL_VERTICES.length; i++) {
+			for (var i: int = 0; i < VERTEX_COUNT; i++) {
 				var v: Vec3 = MODEL_VERTICES[i];
 				var r: Vec3 = rotatedVertices[i];
 
@@ -175,46 +210,66 @@
 			}
 		}
 
-		/** Projects rotated vertices placed at (cx, cy, cz); flattenY puts them all on the plane y = cy. */
+		/** Projects rotated vertices placed at (cx, cy, cz) into screenXY; flattenY puts them all on the plane y = cy. */
 		private function projectVertices(cx: Number, cy: Number, cz: Number, flattenY: Boolean): void {
-			for (var i: int = 0; i < rotatedVertices.length; i++) {
+			for (var i: int = 0; i < VERTEX_COUNT; i++) {
 				var r: Vec3 = rotatedVertices[i];
 				worldVertex.set(cx + r.x * scale, flattenY ? cy : cy + r.y * scale, cz + r.z * scale);
-				pointVisible[i] = camera.project(worldVertex, screenPoints[i]);
+				pointVisible[i] = camera.project(worldVertex, screenPoint);
+				screenXY[i * 2] = screenPoint.x;
+				screenXY[i * 2 + 1] = screenPoint.y;
 			}
 		}
 
-		private function drawMesh(): void {
-			projectVertices(location.x, location.y, location.z, false);
-
-			for (var i: int = 0; i < screenPoints.length; i++) {
-				if (!pointVisible[i]) continue;
-				var p: Point = screenPoints[i];
-				graphics.beginFill(0x000000);
-				graphics.drawRect(p.x - VERTEX_SIZE / 2, p.y - VERTEX_SIZE / 2, VERTEX_SIZE, VERTEX_SIZE);
-				graphics.endFill();
+		/**
+		 * All vertex dots in one fill. NON_ZERO winding: squares that overlap (far away) merge instead of
+		 * cancelling out, which the default EVEN_ODD rule would do. A hidden vertex becomes a zero-area square.
+		 */
+		private function drawDots(): void {
+			var h: Number = VERTEX_SIZE / 2;
+			for (var i: int = 0; i < VERTEX_COUNT; i++) {
+				var x: Number = screenXY[i * 2];
+				var y: Number = screenXY[i * 2 + 1];
+				var s: Number = pointVisible[i] ? h : 0;
+				var k: int = i * 10;
+				dotData[k]     = x - s; dotData[k + 1] = y - s;
+				dotData[k + 2] = x + s; dotData[k + 3] = y - s;
+				dotData[k + 4] = x + s; dotData[k + 5] = y + s;
+				dotData[k + 6] = x - s; dotData[k + 7] = y + s;
+				dotData[k + 8] = x - s; dotData[k + 9] = y - s;
 			}
-
-			graphics.lineStyle(EDGE_THICKNESS, edgeColor);
-			drawEdges();
+			graphics.beginFill(0x000000);
+			graphics.drawPath(DOT_COMMANDS, dotData, GraphicsPathWinding.NON_ZERO);
+			graphics.endFill();
 		}
 
-		/** The mesh flattened onto the floor directly below it. */
-		private function drawShadow(): void {
-			projectVertices(location.x, GameConfig.FLOOR_Y, location.z, true);
-			graphics.lineStyle(SHADOW_THICKNESS, edgeColor, SHADOW_ALPHA);
-			drawEdges();
-		}
-
-		/** Edges with a vertex behind the near plane are skipped (proper clipping comes with the free camera). */
+		/**
+		 * All edges in one drawPath with the current line style. An edge with a vertex behind the near plane
+		 * gets MOVE_TO instead of LINE_TO, so it draws nothing (proper clipping comes with the free camera).
+		 */
 		private function drawEdges(): void {
-			for (var j: int = 0; j < EDGES.length; j += 2) {
-				var ia: int = EDGES[j];
-				var ib: int = EDGES[j + 1];
-				if (!pointVisible[ia] || !pointVisible[ib]) continue;
-				graphics.moveTo(screenPoints[ia].x, screenPoints[ia].y);
-				graphics.lineTo(screenPoints[ib].x, screenPoints[ib].y);
+			for (var j: int = 0; j < EDGE_COUNT; j++) {
+				var a: int = EDGES[j * 2];
+				var b: int = EDGES[j * 2 + 1];
+				edgeCommands[j * 2] = GraphicsPathCommand.MOVE_TO;
+				edgeCommands[j * 2 + 1] = (pointVisible[a] && pointVisible[b]) ? GraphicsPathCommand.LINE_TO : GraphicsPathCommand.MOVE_TO;
+				edgeData[j * 4]     = screenXY[a * 2];
+				edgeData[j * 4 + 1] = screenXY[a * 2 + 1];
+				edgeData[j * 4 + 2] = screenXY[b * 2];
+				edgeData[j * 4 + 3] = screenXY[b * 2 + 1];
 			}
+			graphics.drawPath(edgeCommands, edgeData);
+		}
+
+		private static function buildDotCommands(): Vector.<int> {
+			var c: Vector.<int> = new Vector.<int>();
+			for (var i: int = 0; i < VERTEX_COUNT; i++) {
+				c.push(GraphicsPathCommand.MOVE_TO,
+					GraphicsPathCommand.LINE_TO, GraphicsPathCommand.LINE_TO,
+					GraphicsPathCommand.LINE_TO, GraphicsPathCommand.LINE_TO);
+			}
+			c.fixed = true;
+			return c;
 		}
 	}
 }

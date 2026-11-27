@@ -19,6 +19,16 @@
 			this.z = z;
 		}
 
+		/** Scales to unit length in place; a zero vector stays zero. */
+		public function normalize(): void {
+			var len: Number = Math.sqrt(x * x + y * y + z * z);
+			if (len > 0) {
+				x /= len;
+				y /= len;
+				z /= len;
+			}
+		}
+
 		public function clone(): Vec3 {
 			return new Vec3(x, y, z);
 		}

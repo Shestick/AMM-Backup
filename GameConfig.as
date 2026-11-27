@@ -22,14 +22,31 @@ package {
 		public static const FLOOR_FAR_Z: Number = 12000;
 		public static const FLOOR_NEAR_Z: Number = -360;
 
-		public static const SPAWN_Y: Number = -LANE_WIDTH / 2;
+		public static const SPAWN_Y: Number = -LANE_WIDTH * 2 / 3; // = PLAYER_Y: projectiles fly at the player's height (was -150)
 		public static const SPAWN_Z: Number = 4200;
 		public static const FADE_IN_END_Z: Number = SPAWN_Z * 0.8; // projectiles fade in between SPAWN_Z and this
 		public static const DESPAWN_Z: Number = 120;
 
 		public static const PLAYER_Y: Number = -LANE_WIDTH * 2 / 3;
 		public static const PLAYER_Z: Number = 480;
-		public static const INTERACT_HALF_DEPTH: Number = 120; // collision window: PLAYER_Z +- this
+		public static const PLAYER_WIDTH: Number = 200;
+
+		// Collision. Lateral (x, y) reach comes from sphere radii: centred on the hero sprite and on each projectile.
+		// Along z the reach is set separately and shorter, so the hit zone is an ellipsoid: a pure sphere triggered
+		// too early in front (a sphere's reach is the same number in every direction). Game-feel choice for this game;
+		// the new game uses true shapes (capsule player, sphere projectiles, AABB walls).
+		public static const PLAYER_RADIUS: Number = PLAYER_WIDTH / 2;
+		public static const PROJECTILE_RADIUS: Number = 120; // 2 model units: distance to the truncated octahedron's square faces
+		/** Required overlap of the spheres sideways (world units). 0 = touching. */
+		public static const HIT_DEPTH: Number = 0;
+		/** Hit if (dx/LATERAL)^2 + (dy/LATERAL)^2 + (dz/FRONTAL)^2 <= 1, d = projectile centre - player centre. */
+		public static const HIT_REACH_LATERAL: Number = PLAYER_RADIUS + PROJECTILE_RADIUS - HIT_DEPTH;
+		public static const HIT_REACH_FRONTAL: Number = 130; // the old hit window was +-120
+		/**
+		 * Half-depth of the green floor strip = how far in front of / behind the player a projectile in the same lane
+		 * is hit. Centres are at the same height, so this is just the frontal reach (the wave changes it by < 1).
+		 */
+		public static const INTERACT_HALF_DEPTH: Number = HIT_REACH_FRONTAL;
 
 		// Palette
 		public static const PRIMARY_COLOR: uint = 0x333333;   // player shadow

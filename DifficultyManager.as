@@ -10,7 +10,9 @@
 		private static const WAVE_FLAGS: Array = [false, true, true, true, true, true, true, true, true, true];
 		private static const ROTATION_FLAGS: Array = [false, false, false, true, true, true, true, false, false, false];
 		private static const FREE_ROTATION_FLAGS: Array = [false, false, false, false, false, false, false, true, true, true];
-		private static const PLAYER_SPEEDS: Array = [0.3, 0.3, 0.3, 0.3, 0.35, 0.35, 0.4, 0.4, 0.45, 0.45]; // lerp factor per frame
+		// Player lane snap rate lambda (1/s): x approaches the target lane as exp(-lambda * t).
+		// Equal to the old per-frame lerp factors 0.3 / 0.35 / 0.4 / 0.45 at 24 fps: lambda = -ln(1 - k) * 24.
+		private static const PLAYER_SNAP_RATES: Array = [8.560, 8.560, 8.560, 8.560, 10.339, 10.339, 12.260, 12.260, 14.348, 14.348];
 
 		private static const MAX_LEVEL: int = SPAWN_INTERVALS.length - 1;
 
@@ -47,8 +49,9 @@
 			return FREE_ROTATION_FLAGS[level];
 		}
 
-		public function get playerSpeed(): Number {
-			return PLAYER_SPEEDS[level];
+		/** See PLAYER_SNAP_RATES. */
+		public function get playerSnapRate(): Number {
+			return PLAYER_SNAP_RATES[level];
 		}
 	}
 }

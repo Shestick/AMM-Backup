@@ -15,15 +15,14 @@
 			this.z = z;
 		}
 
-		/** Rotation by angle (radians) around axis; axis need not be normalized. */
-		public static function fromAxisAngle(axis: Vec3, angle: Number): Quaternion {
-			var len: Number = Math.sqrt(axis.x * axis.x + axis.y * axis.y + axis.z * axis.z);
-			if (len == 0) return new Quaternion();
-
+		/** Sets this to the rotation by angle (radians) around unitAxis, which must be normalized. No allocation. */
+		public function setAxisAngle(unitAxis: Vec3, angle: Number): void {
 			var halfAngle: Number = angle * 0.5;
-			var s: Number = Math.sin(halfAngle) / len;
-
-			return new Quaternion(Math.cos(halfAngle), axis.x * s, axis.y * s, axis.z * s);
+			var s: Number = Math.sin(halfAngle);
+			w = Math.cos(halfAngle);
+			x = unitAxis.x * s;
+			y = unitAxis.y * s;
+			z = unitAxis.z * s;
 		}
 
 		/** this = this * q (q applied in this rotation's local frame), then renormalized. */
