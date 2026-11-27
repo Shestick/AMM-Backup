@@ -196,6 +196,8 @@
 			rotateVertices();
 
 			projectVertices(location.x, location.y, location.z, false);
+			// Dots under the edges on purpose: drawn on top, the fixed 3 px dots cover almost the whole mesh near the
+			// spawn line (the projectile is only ~17 px across there), and pixel-sized dots cannot be scaled smoothly.
 			drawDots();
 			graphics.lineStyle(EDGE_THICKNESS, edgeColor);
 			drawEdges();
