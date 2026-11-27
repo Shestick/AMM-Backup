@@ -56,6 +56,7 @@
 		private var timeSinceLastSpawn: Number;
 
 		private var difficulty: DifficultyManager = new DifficultyManager();
+		private var palette: WavePalette = new WavePalette();
 
 		// Draw order back to front: floor, projectiles in front of the player, player, projectiles that passed the player.
 		private var backgroundLayer: Sprite = new Sprite();
@@ -73,6 +74,7 @@
 
 		private var music: Sound = new MusicTrack();
 		private var musicChannel: SoundChannel;
+		private var musicPausedAt: Number = 0; // ms
 
 		public function Main() {
 			super();
@@ -87,6 +89,7 @@
 
 			gameMode = MODE_PLAY;
 			difficulty.reset();
+			palette.reset();
 			score = 0;
 			lives = START_LIVES;
 			lastTime = 0;
@@ -172,7 +175,7 @@
 
 		/** Spawns one projectile per lane with SPAWN_CHANCE; one (sometimes two) of the wave are breakable. */
 		private function spawnWave(): void {
-			var color: uint = ProjectUtils.randomizeColor(GameConfig.PRIMARY_COLOR);
+			var color: uint = palette.next();
 			var spawned: int = 0;
 
 			for (var lane: int = 0; lane < GameConfig.LANE_COUNT; lane++) {
@@ -251,7 +254,7 @@
 
 		private function onKeyPressed(e: KeyboardEvent): void {
 			if (e.keyCode == Keyboard.SPACE) {
-				gameMode = (gameMode == MODE_PLAY) ? MODE_PAUSED : MODE_PLAY;
+				togglePause();
 			}
 
 			if (gameMode != MODE_PLAY) return;
@@ -260,6 +263,16 @@
 				player.moveLeft();
 			} else if (e.keyCode == Keyboard.RIGHT) {
 				player.moveRight();
+			}
+		}
+
+		private function togglePause(): void {
+			if (gameMode == MODE_PLAY) {
+				gameMode = MODE_PAUSED;
+				pauseMusic();
+			} else if (gameMode == MODE_PAUSED) {
+				gameMode = MODE_PLAY;
+				resumeMusic();
 			}
 		}
 
@@ -333,13 +346,37 @@
 		}
 
 		private function playMusic(): void {
+			startMusicAt(0, MUSIC_LOOPS);
+		}
+
+		private function pauseMusic(): void {
+			// position is within the current loop (it resets to 0 at each loop start)
+			musicPausedAt = musicChannel ? musicChannel.position : 0;
 			stopMusic();
-			musicChannel = music.play(0, MUSIC_LOOPS);
+		}
+
+		/**
+		 * Sound.play(start, loops) restarts every loop at `start`, not at 0.
+		 * So: play the rest of the track once, then return to the normal loop from the beginning.
+		 */
+		private function resumeMusic(): void {
+			startMusicAt(musicPausedAt, 0);
+			if (musicChannel) musicChannel.addEventListener(Event.SOUND_COMPLETE, onResumedMusicComplete);
+		}
+
+		private function onResumedMusicComplete(e: Event): void {
+			playMusic();
+		}
+
+		private function startMusicAt(position: Number, loops: int): void {
+			stopMusic();
+			musicChannel = music.play(position, loops);
 			if (musicChannel) musicChannel.soundTransform = new SoundTransform(MUSIC_VOLUME);
 		}
 
 		private function stopMusic(): void {
 			if (musicChannel) {
+				musicChannel.removeEventListener(Event.SOUND_COMPLETE, onResumedMusicComplete);
 				musicChannel.stop();
 				musicChannel = null;
 			}

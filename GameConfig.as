@@ -30,11 +30,22 @@ package {
 		public static const INTERACT_HALF_DEPTH: Number = 1; // collision window: PLAYER_Z +- this
 
 		// Palette
-		public static const PRIMARY_COLOR: uint = 0x333333;   // regular projectiles, player shadow
+		public static const PRIMARY_COLOR: uint = 0x333333;   // player shadow
 		public static const SECONDARY_COLOR: uint = 0x009900; // breakable projectiles
 		public static const TERTIARY_COLOR: uint = 0xBB0000;  // wrong hit
 		public static const FLOOR_COLOR: uint = 0xDDDDDD;
 		public static const INTERACT_ZONE_COLOR: uint = 0x00DD00;
+
+		// Regular projectiles: one colour per wave, see WavePalette.
+		// The hue arc skips green (breakable) and red (wrong hit); S and V are fixed for contrast on the light floor.
+		public static const WAVE_HUE_MIN: Number = 185; // degrees, cyan (lower drifts towards teal, too close to green)
+		public static const WAVE_HUE_MAX: Number = 330; // degrees, magenta
+		public static const WAVE_SATURATION: Number = 0.85;
+		public static const WAVE_VALUE_MIN: Number = 0.5;
+		public static const WAVE_VALUE_MAX: Number = 0.68;
+		public static const WAVE_GRAY_CHANCE: Number = 0.2;      // dark gray waves, never two in a row
+		public static const WAVE_GRAY_VALUE_MIN: Number = 0;     // black
+		public static const WAVE_GRAY_VALUE_MAX: Number = 0.15;  // near-black (lighter grays looked washed out)
 
 		/** World x of a lane centre, lanes 0..LANE_COUNT-1 centred on x = 0. */
 		public static function laneX(lane: int): Number {
