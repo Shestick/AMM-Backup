@@ -6,7 +6,7 @@
 		private static const SCORE_PER_LEVEL: int = 10;
 
 		private static const SPAWN_INTERVALS: Array = [2000, 1600, 1600, 1300, 1300, 1000, 800, 700, 600, 500]; // ms
-		private static const PROJECTILE_SPEEDS: Array = [10, 12, 15, 15, 18, 20, 22, 23, 24, 25];         // z units / s
+		private static const PROJECTILE_SPEEDS: Array = [1200, 1440, 1800, 1800, 2160, 2400, 2640, 2760, 2880, 3000]; // units / s
 		private static const WAVE_FLAGS: Array = [false, true, true, true, true, true, true, true, true, true];
 		private static const ROTATION_FLAGS: Array = [false, false, false, true, true, true, true, false, false, false];
 		private static const FREE_ROTATION_FLAGS: Array = [false, false, false, false, false, false, false, true, true, true];

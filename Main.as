@@ -1,5 +1,6 @@
 ﻿package {
 
+	import flash.display.Graphics;
 	import flash.display.MovieClip;
 	import flash.display.Sprite;
 	import flash.events.Event;
@@ -47,7 +48,10 @@
 		private static const EFFECT_BONUS_LIFE: int = 2;
 		private static const EFFECT_LOST_LIFE: int = 3;
 
-		private static const ORIGIN: Vec3 = new Vec3(0, 0, 0);
+		private var camera: Camera = new Camera(new Vec3(0, 0, GameConfig.CAMERA_Z), GameConfig.CAMERA_FOCAL,
+			GameConfig.CAMERA_NEAR, GameConfig.GAME_WIDTH, GameConfig.GAME_HEIGHT);
+		private var tmpVec: Vec3 = new Vec3();
+		private var tmpPoint: Point = new Point();
 
 		private var gameMode: String = MODE_START;
 		private var score: int;
@@ -182,7 +186,7 @@
 				if (Math.random() >= SPAWN_CHANCE) continue;
 
 				var start: Vec3 = new Vec3(GameConfig.laneX(lane), GameConfig.SPAWN_Y, GameConfig.SPAWN_Z);
-				var octa: Octahedron = new Octahedron(difficulty, start, color);
+				var octa: Octahedron = new Octahedron(camera, difficulty, start, color);
 				octa.addEventListener(Octahedron.IN_INTERACT_ZONE, onProjectileInInteractZone);
 				projectiles.push(octa);
 				projectileLayer.addChild(octa);
@@ -296,28 +300,24 @@
 			drawFloorQuad(-w, w, y, GameConfig.PLAYER_Z + zone, GameConfig.PLAYER_Z - zone, GameConfig.INTERACT_ZONE_COLOR);
 		}
 
+		/** Fills the floor rectangle [x1, x2] x [nearZ, farZ] at height y. All corners are in front of the camera. */
 		private function drawFloorQuad(x1: Number, x2: Number, y: Number, farZ: Number, nearZ: Number, color: uint): void {
-			var p1: Point = ProjectUtils.toScreen(ORIGIN, new Vec3(x1, y, farZ), 1, 1);
-			var p2: Point = ProjectUtils.toScreen(ORIGIN, new Vec3(x2, y, farZ), 1, 1);
-			var p3: Point = ProjectUtils.toScreen(ORIGIN, new Vec3(x2, y, nearZ), 1, 1);
-			var p4: Point = ProjectUtils.toScreen(ORIGIN, new Vec3(x1, y, nearZ), 1, 1);
-
-			backgroundLayer.graphics.beginFill(color, 1);
-			backgroundLayer.graphics.moveTo(p1.x, p1.y);
-			backgroundLayer.graphics.lineTo(p2.x, p2.y);
-			backgroundLayer.graphics.lineTo(p3.x, p3.y);
-			backgroundLayer.graphics.lineTo(p4.x, p4.y);
-			backgroundLayer.graphics.lineTo(p1.x, p1.y);
-			backgroundLayer.graphics.endFill();
+			var g: Graphics = backgroundLayer.graphics;
+			g.beginFill(color, 1);
+			projectTo(x1, y, farZ, tmpPoint);  g.moveTo(tmpPoint.x, tmpPoint.y);
+			projectTo(x2, y, farZ, tmpPoint);  g.lineTo(tmpPoint.x, tmpPoint.y);
+			projectTo(x2, y, nearZ, tmpPoint); g.lineTo(tmpPoint.x, tmpPoint.y);
+			projectTo(x1, y, nearZ, tmpPoint); g.lineTo(tmpPoint.x, tmpPoint.y);
+			g.endFill();
 		}
 
 		/** Places and scales the hero sprite (with jump offset) and draws its shadow line on the floor. */
 		private function updatePlayer(): void {
-			var drawPos: Vec3 = playerPos.clone();
+			var jumpOffset: Number = 0;
 
 			if (isJumping) {
 				jumpPhase += JUMP_SPEED;
-				drawPos.y += Math.sin(jumpPhase) * JUMP_HEIGHT;
+				jumpOffset = Math.sin(jumpPhase) * JUMP_HEIGHT;
 				if (jumpPhase >= Math.PI) {
 					isJumping = false;
 					jumpPhase = 0;
@@ -326,23 +326,27 @@
 
 			player.currentLane = GameConfig.laneAt(playerPos.x);
 
-			var screenPos: Point = ProjectUtils.toScreen(ORIGIN, drawPos, 1, 1);
-			player.x = screenPos.x;
-			player.y = screenPos.y;
+			projectTo(playerPos.x, playerPos.y + jumpOffset, playerPos.z, tmpPoint);
+			player.x = tmpPoint.x;
+			player.y = tmpPoint.y;
 
-			var scale: Number = (PLAYER_WIDTH / PLAYER_SPRITE_SIZE) * GameConfig.FOCAL / (playerPos.z + GameConfig.SCREEN_DISTANCE);
+			var scale: Number = (PLAYER_WIDTH / PLAYER_SPRITE_SIZE) * camera.scaleAt(playerPos.z);
 			player.scaleX = scale;
 			player.scaleY = scale;
 
-			var shadowLeft: Point = ProjectUtils.toScreen(ORIGIN,
-				new Vec3(playerPos.x - PLAYER_WIDTH / 2, GameConfig.FLOOR_Y, GameConfig.PLAYER_Z), 1, 1);
-			var shadowRight: Point = ProjectUtils.toScreen(ORIGIN,
-				new Vec3(playerPos.x + PLAYER_WIDTH / 2, GameConfig.FLOOR_Y, GameConfig.PLAYER_Z), 1, 1);
+			var g: Graphics = playerLayer.graphics;
+			g.clear();
+			g.lineStyle(1, GameConfig.PRIMARY_COLOR, SHADOW_ALPHA);
+			projectTo(playerPos.x - PLAYER_WIDTH / 2, GameConfig.FLOOR_Y, playerPos.z, tmpPoint);
+			g.moveTo(tmpPoint.x, tmpPoint.y);
+			projectTo(playerPos.x + PLAYER_WIDTH / 2, GameConfig.FLOOR_Y, playerPos.z, tmpPoint);
+			g.lineTo(tmpPoint.x, tmpPoint.y);
+		}
 
-			playerLayer.graphics.clear();
-			playerLayer.graphics.lineStyle(1, GameConfig.PRIMARY_COLOR, SHADOW_ALPHA);
-			playerLayer.graphics.moveTo(shadowLeft.x, shadowLeft.y);
-			playerLayer.graphics.lineTo(shadowRight.x, shadowRight.y);
+		/** camera.project for loose coordinates, through a reused Vec3. */
+		private function projectTo(x: Number, y: Number, z: Number, out: Point): Boolean {
+			tmpVec.set(x, y, z);
+			return camera.project(tmpVec, out);
 		}
 
 		private function playMusic(): void {

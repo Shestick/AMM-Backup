@@ -18,14 +18,18 @@
 		private static const SHADOW_THICKNESS: Number = 1;
 		private static const SHADOW_ALPHA: Number = 0.2;
 
+		private static const MODEL_SCALE: Number = 60;      // world units per model unit
 		private static const SPEED_VARIANCE: Number = 0.05; // +-5% per projectile
-		private static const WAVE_AMPLITUDE: Number = 25;   // y units
+		private static const WAVE_AMPLITUDE: Number = 25;   // world units
 		private static const WAVE_SPEED: Number = 3;        // rad/s
 		private static const SPIN_SPEED: Number = 2;        // rad/s, both rotation modes
-		private static const GROW_RATE_GOOD_HIT: Number = 5;   // relative scale change per second after a hit
-		private static const GROW_RATE_BAD_HIT: Number = -2;
 
-		private static const WIDTH_MODIFIER: Number = 2; // model z divisor (mixed units, removed in step 3)
+		// Hit reaction. A hit projectile slows down, so it stays on screen HIT_LINGER times longer before it despawns;
+		// the scale rates are divided by the same factor, so the final size at despawn does not change.
+		// scale ~ exp(rate * t), frame-rate independent.
+		private static const HIT_LINGER: Number = 1.5;
+		private static const HIT_GROW_RATE: Number = 4.5 / HIT_LINGER;   // breakable, 1/s
+		private static const HIT_SHRINK_RATE: Number = -3.5 / HIT_LINGER; // wrong hit, 1/s
 
 		// Truncated octahedron: all permutations of (0, +-1, +-2).
 		private static const MODEL_VERTICES: Array = [
@@ -52,15 +56,14 @@
 		public var depth: Number;
 		public var isBreakable: Boolean = false;
 
+		private var camera: Camera;
 		private var collided: Boolean = false;
 		private var baseY: Number;
 		private var velocityZ: Number;
 		private var edgeColor: uint;
 
-		// Kept as int on purpose: the original truncation affects the hit grow/shrink animation.
-		// Becomes Number in step 3. See REFACTOR_LOG.md.
-		private var scaleModifier: int = 60;
-		private var growRate: Number = 0;
+		private var scale: Number = MODEL_SCALE;
+		private var hitRate: Number = 0;
 
 		private var isWaving: Boolean;
 		private var wavePhase: Number = Math.random() * Math.PI * 2;
@@ -72,12 +75,14 @@
 		private var orientation: Quaternion = new Quaternion();
 		private var rotationAxis: Vec3;
 
-		private var rotatedVertices: Array = [];
-		private var projectedVertices: Array = [];
-		private var shadowVertex: Vec3 = new Vec3();
-		private var shadowLocation: Vec3 = new Vec3();
+		// Per-vertex buffers, allocated once.
+		private var rotatedVertices: Vector.<Vec3> = new Vector.<Vec3>(MODEL_VERTICES.length, true);
+		private var screenPoints: Vector.<Point> = new Vector.<Point>(MODEL_VERTICES.length, true);
+		private var pointVisible: Vector.<Boolean> = new Vector.<Boolean>(MODEL_VERTICES.length, true);
+		private var worldVertex: Vec3 = new Vec3();
 
-		public function Octahedron(difficulty: DifficultyManager, start: Vec3, color: uint) {
+		public function Octahedron(camera: Camera, difficulty: DifficultyManager, start: Vec3, color: uint) {
+			this.camera = camera;
 			edgeColor = color;
 			location = start.clone();
 			depth = location.z;
@@ -89,7 +94,8 @@
 			rotationAxis = new Vec3(Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1);
 
 			for (var i: int = 0; i < MODEL_VERTICES.length; i++) {
-				rotatedVertices.push(new Vec3());
+				rotatedVertices[i] = new Vec3();
+				screenPoints[i] = new Point();
 			}
 
 			draw();
@@ -103,10 +109,11 @@
 		/** Called once when the player touches this projectile; starts the grow (good) or shrink (bad) animation. */
 		public function hit(): void {
 			collided = true;
+			velocityZ /= HIT_LINGER;
 			if (isBreakable) {
-				growRate = GROW_RATE_GOOD_HIT;
+				hitRate = HIT_GROW_RATE;
 			} else {
-				growRate = GROW_RATE_BAD_HIT;
+				hitRate = HIT_SHRINK_RATE;
 				edgeColor = GameConfig.TERTIARY_COLOR;
 			}
 		}
@@ -114,7 +121,7 @@
 		/** Advances the simulation by dt milliseconds and redraws. */
 		public function update(dt: int): void {
 			if (collided) {
-				scaleModifier *= 1 + dt * growRate / 1000;
+				scale *= Math.exp(hitRate * dt / 1000);
 			}
 
 			location.z += dt * velocityZ / 1000;
@@ -165,11 +172,21 @@
 			}
 		}
 
-		private function drawMesh(): void {
+		/** Projects rotated vertices placed at (cx, cy, cz); flattenY puts them all on the plane y = cy. */
+		private function projectVertices(cx: Number, cy: Number, cz: Number, flattenY: Boolean): void {
 			for (var i: int = 0; i < rotatedVertices.length; i++) {
-				var p: Point = ProjectUtils.toScreen(rotatedVertices[i], location, scaleModifier, WIDTH_MODIFIER);
-				projectedVertices[i] = p;
+				var r: Vec3 = rotatedVertices[i];
+				worldVertex.set(cx + r.x * scale, flattenY ? cy : cy + r.y * scale, cz + r.z * scale);
+				pointVisible[i] = camera.project(worldVertex, screenPoints[i]);
+			}
+		}
 
+		private function drawMesh(): void {
+			projectVertices(location.x, location.y, location.z, false);
+
+			for (var i: int = 0; i < screenPoints.length; i++) {
+				if (!pointVisible[i]) continue;
+				var p: Point = screenPoints[i];
 				graphics.beginFill(0x000000);
 				graphics.drawRect(p.x - VERTEX_SIZE / 2, p.y - VERTEX_SIZE / 2, VERTEX_SIZE, VERTEX_SIZE);
 				graphics.endFill();
@@ -179,26 +196,21 @@
 			drawEdges();
 		}
 
-		/** Vertices flattened onto the floor plane (y = 0 in model space, y = FLOOR_Y in world). */
+		/** The mesh flattened onto the floor directly below it. */
 		private function drawShadow(): void {
-			shadowLocation.set(location.x, GameConfig.FLOOR_Y, location.z);
-
-			for (var i: int = 0; i < rotatedVertices.length; i++) {
-				var r: Vec3 = rotatedVertices[i];
-				shadowVertex.set(r.x, 0, r.z);
-				projectedVertices[i] = ProjectUtils.toScreen(shadowVertex, shadowLocation, scaleModifier, WIDTH_MODIFIER);
-			}
-
+			projectVertices(location.x, GameConfig.FLOOR_Y, location.z, true);
 			graphics.lineStyle(SHADOW_THICKNESS, edgeColor, SHADOW_ALPHA);
 			drawEdges();
 		}
 
+		/** Edges with a vertex behind the near plane are skipped (proper clipping comes with the free camera). */
 		private function drawEdges(): void {
 			for (var j: int = 0; j < EDGES.length; j += 2) {
-				var a: Point = projectedVertices[EDGES[j]];
-				var b: Point = projectedVertices[EDGES[j + 1]];
-				graphics.moveTo(a.x, a.y);
-				graphics.lineTo(b.x, b.y);
+				var ia: int = EDGES[j];
+				var ib: int = EDGES[j + 1];
+				if (!pointVisible[ia] || !pointVisible[ib]) continue;
+				graphics.moveTo(screenPoints[ia].x, screenPoints[ia].y);
+				graphics.lineTo(screenPoints[ib].x, screenPoints[ib].y);
 			}
 		}
 	}
