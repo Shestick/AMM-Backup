@@ -15,6 +15,7 @@ package {
 
 		private var screenCenterX: Number;
 		private var screenCenterY: Number;
+		private var scratch: Vec3 = new Vec3();
 
 		public function Camera(position: Vec3, focal: Number, near: Number, screenWidth: Number, screenHeight: Number) {
 			this.position = position;
@@ -38,6 +39,12 @@ package {
 			out.x = (world.x - position.x) * k + screenCenterX;
 			out.y = -(world.y - position.y) * k + screenCenterY;
 			return true;
+		}
+
+		/** project() for loose coordinates (through a reused vector, no allocation). */
+		public function projectXYZ(x: Number, y: Number, z: Number, out: Point): Boolean {
+			scratch.set(x, y, z);
+			return project(scratch, out);
 		}
 
 		/** Pixels per world unit at world depth z. */

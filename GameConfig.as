@@ -64,7 +64,7 @@ package {
 		public static const WAVE_VALUE_MAX: Number = 0.68;
 		public static const WAVE_GRAY_CHANCE: Number = 0.2;      // dark gray waves, never two in a row
 		public static const WAVE_GRAY_VALUE_MIN: Number = 0;     // black
-		public static const WAVE_GRAY_VALUE_MAX: Number = 0.15;  // near-black (lighter grays looked washed out)
+		public static const WAVE_GRAY_VALUE_MAX: Number = 0.1;   // near-black (lighter grays looked washed out)
 
 		/** World x of a lane centre, lanes 0..LANE_COUNT-1 centred on x = 0. */
 		public static function laneX(lane: int): Number {

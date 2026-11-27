@@ -3,45 +3,27 @@
 	import flash.display.MovieClip;
 
 	/**
-	 * Player sprite (library symbol "hero", one frame per lane).
-	 * targetLane is where the player is heading; currentLane is the lane it is visually in.
+	 * View of the player: library symbol "hero", one frame per lane (frames are normalized to the same size in the FLA).
+	 * Game logic (lanes, movement, jump) lives in Player.
 	 */
 	public class Hero extends MovieClip {
 
-		private var _currentLane: int = 0;
-		private var _targetLane: int = 0;
+		private var shownLane: int = 0;
 
 		public function Hero() {
 			super();
 		}
 
 		public function reset(): void {
-			_currentLane = 0;
-			_targetLane = 0;
+			shownLane = 0;
 			gotoAndStop(1);
 		}
 
-		public function get targetLane(): int {
-			return _targetLane;
-		}
-
-		public function get currentLane(): int {
-			return _currentLane;
-		}
-
-		public function set currentLane(value: int): void {
-			if (_currentLane == value) return;
-			_currentLane = value;
-			gotoAndStop(_currentLane + 1);
-		}
-
-		public function moveLeft(): void {
-			if (_currentLane > 0 && _targetLane > 0) _targetLane--;
-		}
-
-		public function moveRight(): void {
-			var last: int = GameConfig.LANE_COUNT - 1;
-			if (_currentLane < last && _targetLane < last) _targetLane++;
+		/** Switches to the frame of the given lane (0-based) if it is not already shown. */
+		public function showLane(lane: int): void {
+			if (lane == shownLane) return;
+			shownLane = lane;
+			gotoAndStop(lane + 1);
 		}
 	}
 }
