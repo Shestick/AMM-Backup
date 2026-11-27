@@ -1,70 +1,44 @@
 ﻿package {
 
-	import flash.display.*;
-	import flash.geom.*;
+	import flash.display.Sprite;
 	import flash.events.Event;
+	import flash.geom.Point;
 
-
+	/**
+	 * Projectile: a wireframe truncated octahedron (24 vertices, 36 edges) with a floor shadow.
+	 * Holds its own motion, rotation and drawing; Main drives it through update().
+	 */
 	public class Octahedron extends Sprite {
 
-		private var gameWidth: int;
-		private var gameHeight: int;
-		private var pointWidth: Number = 3.0;
-		private var pointHeight: Number = 3.0;
+		/** Dispatched every update while the projectile is inside the player's collision window. */
+		public static const IN_INTERACT_ZONE: String = "inInteractZone";
 
-		private var projectileSpeed: Number = -10;
+		private static const VERTEX_SIZE: Number = 3;
+		private static const EDGE_THICKNESS: Number = 2;
+		private static const SHADOW_THICKNESS: Number = 1;
+		private static const SHADOW_ALPHA: Number = 0.2;
 
-		public var location: Vec3;
-		public var cleanY: Number;
-		public var depth: Number; //for sorting ONLY
+		private static const SPEED_VARIANCE: Number = 0.05; // +-5% per projectile
+		private static const WAVE_AMPLITUDE: Number = 25;   // y units
+		private static const WAVE_SPEED: Number = 3;        // rad/s
+		private static const SPIN_SPEED: Number = 2;        // rad/s, both rotation modes
+		private static const GROW_RATE_GOOD_HIT: Number = 5;   // relative scale change per second after a hit
+		private static const GROW_RATE_BAD_HIT: Number = -2;
 
-		private var scaleModifier: int = 60;
-		private var scaleGrowModifier: int;
-		private var widthModifier: Number = 2.0;
+		private static const WIDTH_MODIFIER: Number = 2; // model z divisor (mixed units, removed in step 3)
 
-		public var isBreakable: Boolean = false;
-		public var Collided: Boolean = false;
-		private var edgeColor: uint;
-		private var settings: GameSettings;
-		private var difficulty: DifficultyManager;
-
-		private var isWaving: Boolean;
-		private var wavePhase: Number = Math.random() * Math.PI * 2; // phase
-		private var waveAmplitude: Number = 25; // Y amplitude
-		private var waveSpeed: Number = 3; // speed
-
-		public var isRotating: Boolean = false;
-		private var rotationAngle: Number = 0;
-		private var rotationSpeed: Number = 2.0;
-
-		private var rotatedVertices: Array = [];
-		private var projectedVertices: Array = [];
-		private var projectedShadowVertices: Array = [];
-
-		public var isFreeRotating: Boolean = false;
-		private var orientation: Quaternion = new Quaternion(1, 0, 0, 0);
-		private var rotationAxis: Vec3;
-		private var rotSpeed: Number = 2.0;
-		private var deltaAngle: Number;
-		private var deltaQ: Quaternion
-
-		private var shadowVertex: Vec3 = new Vec3(0, 0, 0);
-		private var shadowLocation: Vec3 = new Vec3(0, 0, 0);
-
-		private var modelVertices: Array = [
+		// Truncated octahedron: all permutations of (0, +-1, +-2).
+		private static const MODEL_VERTICES: Array = [
 			new Vec3(0, 1, 2), new Vec3(0, 1, -2), new Vec3(0, -1, 2), new Vec3(0, -1, -2),
 			new Vec3(0, 2, 1), new Vec3(0, 2, -1), new Vec3(0, -2, 1), new Vec3(0, -2, -1),
 			new Vec3(1, 0, 2), new Vec3(1, 0, -2), new Vec3(-1, 0, 2), new Vec3(-1, 0, -2),
 			new Vec3(2, 0, 1), new Vec3(2, 0, -1), new Vec3(-2, 0, 1), new Vec3(-2, 0, -1),
 			new Vec3(1, 2, 0), new Vec3(1, -2, 0), new Vec3(-1, 2, 0), new Vec3(-1, -2, 0),
-			new Vec3(2, 1, 0), new Vec3(2, -1, 0), new Vec3(-2, 1, 0), new Vec3(-2, -1, 0),
+			new Vec3(2, 1, 0), new Vec3(2, -1, 0), new Vec3(-2, 1, 0), new Vec3(-2, -1, 0)
 		];
 
-		/*private var modelVertices: Array = [
-			new Vec3(0, 1, 2), new Vec3(0, -1, 2),
-		]*/
-
-		private var edges: Array = [
+		// Pairs of vertex indices.
+		private static const EDGES: Array = [
 			0, 4, 0, 8, 0, 10, 1, 5, 1, 9, 1, 11,
 			2, 6, 2, 8, 2, 10, 3, 7, 3, 9, 3, 11,
 			4, 16, 4, 18, 5, 16, 5, 18, 6, 17, 6, 19,
@@ -73,163 +47,159 @@
 			15, 22, 15, 23, 16, 20, 17, 21, 18, 22, 19, 23
 		];
 
-		/*private var edges: Array = [
-			0, 1
-		];*/
+		public var location: Vec3;
+		/** Sort key for draw order (= location.z). */
+		public var depth: Number;
+		public var isBreakable: Boolean = false;
 
-		public function Octahedron(settings: GameSettings, difficultyManager: DifficultyManager, startXYZ: Vec3, modifiedPrimaryColor : uint) {
-			this.edgeColor = modifiedPrimaryColor;
-/*			trace(edgeColor);*/
-			this.settings = settings;
-			this.difficulty = difficultyManager;
-			this.location = startXYZ.clone();
-			this.depth = location.z;
-			this.cleanY = location.y;
-			projectileSpeed = difficulty.currentSpeed;
-			projectileSpeed = ProjectUtils.randomize(projectileSpeed, 0.05);
-			this.isWaving = difficulty.isWaveEnabled;
-			this.isRotating = difficulty.isRotating;
-			this.isFreeRotating = difficulty.isFreeRotating;
-			rotationAxis = new Vec3(
-				Math.random() * 2 - 1,
-				Math.random() * 2 - 1,
-				Math.random() * 2 - 1
-			);
+		private var collided: Boolean = false;
+		private var baseY: Number;
+		private var velocityZ: Number;
+		private var edgeColor: uint;
 
-			for (var k: int = 0; k < modelVertices.length; k++) {
-				rotatedVertices.push(new Vec3(0, 0, 0));
+		// Kept as int on purpose: the original truncation affects the hit grow/shrink animation.
+		// Becomes Number in step 3. See REFACTOR_LOG.md.
+		private var scaleModifier: int = 60;
+		private var growRate: Number = 0;
+
+		private var isWaving: Boolean;
+		private var wavePhase: Number = Math.random() * Math.PI * 2;
+
+		private var isRotating: Boolean;
+		private var rotationAngle: Number = 0;
+
+		private var isFreeRotating: Boolean;
+		private var orientation: Quaternion = new Quaternion();
+		private var rotationAxis: Vec3;
+
+		private var rotatedVertices: Array = [];
+		private var projectedVertices: Array = [];
+		private var shadowVertex: Vec3 = new Vec3();
+		private var shadowLocation: Vec3 = new Vec3();
+
+		public function Octahedron(difficulty: DifficultyManager, start: Vec3, color: uint) {
+			edgeColor = color;
+			location = start.clone();
+			depth = location.z;
+			baseY = location.y;
+			velocityZ = ProjectUtils.randomize(difficulty.projectileVelocityZ, SPEED_VARIANCE);
+			isWaving = difficulty.isWaveEnabled;
+			isRotating = difficulty.isRotating;
+			isFreeRotating = difficulty.isFreeRotating;
+			rotationAxis = new Vec3(Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1);
+
+			for (var i: int = 0; i < MODEL_VERTICES.length; i++) {
+				rotatedVertices.push(new Vec3());
 			}
 
-			drawOctahedron();
+			draw();
 		}
 
 		public function setBreakable(): void {
 			isBreakable = true;
-			edgeColor = settings.secondaryColor;
-			scaleGrowModifier = 5;
+			edgeColor = GameConfig.SECONDARY_COLOR;
 		}
 
-		public function incorrectCollision(): void {
-			edgeColor = settings.tertiaryColor;
-			scaleGrowModifier = -2;
+		/** Called once when the player touches this projectile; starts the grow (good) or shrink (bad) animation. */
+		public function hit(): void {
+			collided = true;
+			if (isBreakable) {
+				growRate = GROW_RATE_GOOD_HIT;
+			} else {
+				growRate = GROW_RATE_BAD_HIT;
+				edgeColor = GameConfig.TERTIARY_COLOR;
+			}
 		}
 
-		private function quatsHandling() {
-
-		}
-
-		public function projectileUpdate(timeDiff: int): void { //To call from parent
-			if (Collided) {
-				scaleModifier *= (1 + timeDiff * scaleGrowModifier / 1000);
+		/** Advances the simulation by dt milliseconds and redraws. */
+		public function update(dt: int): void {
+			if (collided) {
+				scaleModifier *= 1 + dt * growRate / 1000;
 			}
 
-			location.z += timeDiff * projectileSpeed / 1000;
-			this.depth = location.z;
+			location.z += dt * velocityZ / 1000;
+			depth = location.z;
 
 			if (isWaving) {
-				wavePhase += timeDiff * waveSpeed / 1000;
-				location.y = cleanY + Math.sin(wavePhase) * waveAmplitude;
+				wavePhase += dt * WAVE_SPEED / 1000;
+				location.y = baseY + Math.sin(wavePhase) * WAVE_AMPLITUDE;
 			}
 
 			if (isRotating) {
-				rotationAngle += timeDiff * rotationSpeed / 1000;
+				rotationAngle += dt * SPIN_SPEED / 1000;
 			}
 
 			if (isFreeRotating) {
-				// free rotation angle
-				deltaAngle = rotSpeed * timeDiff / 1000;
-
-				// calculating quat for intended rotation
-				deltaQ = Quaternion.fromAxisAngle(rotationAxis, deltaAngle);
-
-				// applying this rotation to the base quat to preserve the rotation
-				orientation.multiply(deltaQ);
+				orientation.multiply(Quaternion.fromAxisAngle(rotationAxis, SPIN_SPEED * dt / 1000));
 			}
 
-			graphics.clear();
-			drawOctahedron();
+			draw();
 
-			if (location.z <= (settings.screenDistance + 1) && location.z >= (settings.screenDistance - 1)) {
-				dispatchEvent(new Event("inInteractZone"));
+			if (Math.abs(location.z - GameConfig.PLAYER_Z) <= GameConfig.INTERACT_HALF_DEPTH) {
+				dispatchEvent(new Event(IN_INTERACT_ZONE));
 			}
 		}
 
-		private function drawOctahedron(): void {
-
-			var cosA: Number = Math.cos(rotationAngle); // single rotation attribute for a whole mesh
-			var sinA: Number = Math.sin(rotationAngle);
-
-			for (var i: int = 0; i < modelVertices.length; i += 1) {
-				var v: Vec3 = modelVertices[i];
-				var rotV: Vec3 = rotatedVertices[i]
-
-				if (isFreeRotating) {
-					// Quat rotation
-					orientation.rotateVec3(v, rotV);
-
-				} else if (isRotating) {
-					rotV.x = v.x * cosA - v.z * sinA;
-					rotV.y = v.y;
-					rotV.z = v.x * sinA + v.z * cosA;
-				} else {
-					rotV.x = v.x;
-					rotV.y = v.y;
-					rotV.z = v.z;
-				}
-
-				var tmpP: Point = ProjectUtils.toScreen(rotV, location, scaleModifier, widthModifier, settings);
-				/*trace(tmpP.x, tmpP.y);*/
-				projectedVertices.push(tmpP);
-
-				this.graphics.beginFill(0x000000);
-				this.graphics.drawRect(tmpP.x - pointWidth / 2, tmpP.y - pointWidth / 2, pointWidth, pointHeight);
-				this.graphics.endFill();
-			}
-
-			this.graphics.lineStyle(2, edgeColor);
-			/*trace("!!!", projectedVertices[1], projectedVertices[1].x, projectedVertices[1].y)*/
-			for (var j: int = 0; j < edges.length; j += 2) {
-				var point1: int = edges[j];
-				var point2: int = edges[j + 1];
-				/*trace(point1, projectedVertices[point1], point2, projectedVertices[point2]);*/
-				drawLine(projectedVertices[point1], projectedVertices[point2]);
-			}
-			projectedVertices.length = 0;
+		private function draw(): void {
+			graphics.clear();
+			rotateVertices();
+			drawMesh();
 			drawShadow();
 		}
 
-		private function drawShadow(): void {
-			/*trace("!");*/
-			shadowLocation.x = location.x;
-			shadowLocation.y = settings.floorY;
-			shadowLocation.z = location.z;
+		private function rotateVertices(): void {
+			var cosA: Number = Math.cos(rotationAngle);
+			var sinA: Number = Math.sin(rotationAngle);
 
-			for (var i: int = 0; i < modelVertices.length; i += 1) {
-				shadowVertex.set(rotatedVertices[i].x, 0, rotatedVertices[i].z);
-				var tmpPSh: Point = ProjectUtils.toScreen(shadowVertex, shadowLocation, scaleModifier, widthModifier, settings);
-				/*trace(tmpP.x, tmpP.y);*/
-				projectedShadowVertices.push(tmpPSh);
+			for (var i: int = 0; i < MODEL_VERTICES.length; i++) {
+				var v: Vec3 = MODEL_VERTICES[i];
+				var r: Vec3 = rotatedVertices[i];
 
-				/*this.graphics.beginFill(0x000000);
-				this.graphics.drawRect(tmpPSh.x - pointWidth / 4, tmpPSh.y - pointWidth / 4, pointWidth / 2, pointHeight / 2);
-				this.graphics.endFill();*/
+				if (isFreeRotating) {
+					orientation.rotateVec3(v, r);
+				} else if (isRotating) {
+					r.set(v.x * cosA - v.z * sinA, v.y, v.x * sinA + v.z * cosA); // around Y
+				} else {
+					r.set(v.x, v.y, v.z);
+				}
 			}
-
-			this.graphics.lineStyle(1, edgeColor, 0.2);
-			/*trace("!!!", projectedVertices[1], projectedVertices[1].x, projectedVertices[1].y)*/
-			for (var j: int = 0; j < edges.length; j += 2) {
-				var point1: int = edges[j];
-				var point2: int = edges[j + 1];
-				/*trace(point1, projectedVertices[point1], point2, projectedVertices[point2]);*/
-				drawLine(projectedShadowVertices[point1], projectedShadowVertices[point2]);
-			}
-			projectedShadowVertices.length = 0;
 		}
 
-		private function drawLine(point1: Point, point2: Point) {
-			/*			trace(point1, point2);*/
-			graphics.moveTo(point1.x, point1.y);
-			graphics.lineTo(point2.x, point2.y);
+		private function drawMesh(): void {
+			for (var i: int = 0; i < rotatedVertices.length; i++) {
+				var p: Point = ProjectUtils.toScreen(rotatedVertices[i], location, scaleModifier, WIDTH_MODIFIER);
+				projectedVertices[i] = p;
+
+				graphics.beginFill(0x000000);
+				graphics.drawRect(p.x - VERTEX_SIZE / 2, p.y - VERTEX_SIZE / 2, VERTEX_SIZE, VERTEX_SIZE);
+				graphics.endFill();
+			}
+
+			graphics.lineStyle(EDGE_THICKNESS, edgeColor);
+			drawEdges();
+		}
+
+		/** Vertices flattened onto the floor plane (y = 0 in model space, y = FLOOR_Y in world). */
+		private function drawShadow(): void {
+			shadowLocation.set(location.x, GameConfig.FLOOR_Y, location.z);
+
+			for (var i: int = 0; i < rotatedVertices.length; i++) {
+				var r: Vec3 = rotatedVertices[i];
+				shadowVertex.set(r.x, 0, r.z);
+				projectedVertices[i] = ProjectUtils.toScreen(shadowVertex, shadowLocation, scaleModifier, WIDTH_MODIFIER);
+			}
+
+			graphics.lineStyle(SHADOW_THICKNESS, edgeColor, SHADOW_ALPHA);
+			drawEdges();
+		}
+
+		private function drawEdges(): void {
+			for (var j: int = 0; j < EDGES.length; j += 2) {
+				var a: Point = projectedVertices[EDGES[j]];
+				var b: Point = projectedVertices[EDGES[j + 1]];
+				graphics.moveTo(a.x, a.y);
+				graphics.lineTo(b.x, b.y);
+			}
 		}
 	}
 }

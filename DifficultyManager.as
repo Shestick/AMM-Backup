@@ -1,45 +1,54 @@
 ﻿package {
 
+	/** Difficulty level (0..9) derived from score; each table is indexed by level. */
 	public class DifficultyManager {
 
-		public var currentLevel: int = 0;
+		private static const SCORE_PER_LEVEL: int = 10;
 
-		private var spawnIntervals: Array = [2000, 1600, 1600, 1300, 1300, 1000, 800, 700, 600, 500];
-		private var projectileSpeeds: Array = [10, 12, 15, 15, 18, 20, 22, 23, 24, 25];
-		private var waveFlags: Array = [false, true, true, true, true, true, true, true, true, true];
-		private var rotationFlags: Array = [false, false, false, true, true, true, true, false, false, false];
-		public var freeRotationFlags: Array = [false, false, false, false, false, false, false, true, true, true];
-		private var characterSpeedArray: Array = [0.3, 0.3, 0.3, 0.3, 0.35, 0.35, 0.4, 0.4, 0.45, 0.45]
+		private static const SPAWN_INTERVALS: Array = [2000, 1600, 1600, 1300, 1300, 1000, 800, 700, 600, 500]; // ms
+		private static const PROJECTILE_SPEEDS: Array = [10, 12, 15, 15, 18, 20, 22, 23, 24, 25];         // z units / s
+		private static const WAVE_FLAGS: Array = [false, true, true, true, true, true, true, true, true, true];
+		private static const ROTATION_FLAGS: Array = [false, false, false, true, true, true, true, false, false, false];
+		private static const FREE_ROTATION_FLAGS: Array = [false, false, false, false, false, false, false, true, true, true];
+		private static const PLAYER_SPEEDS: Array = [0.3, 0.3, 0.3, 0.3, 0.35, 0.35, 0.4, 0.4, 0.45, 0.45]; // lerp factor per frame
+
+		private static const MAX_LEVEL: int = SPAWN_INTERVALS.length - 1;
+
+		private var level: int = 0;
 
 		public function DifficultyManager() {}
 
+		public function reset(): void {
+			level = 0;
+		}
+
 		public function updateScore(score: int): void {
-			currentLevel = score / 10;
-			if (currentLevel > 9) currentLevel = 9;
+			level = Math.min(int(score / SCORE_PER_LEVEL), MAX_LEVEL);
 		}
 
-		public function get currentSpawnInterval(): int {
-			return spawnIntervals[currentLevel];
+		public function get spawnInterval(): int {
+			return SPAWN_INTERVALS[level];
 		}
 
-		public function get currentSpeed(): Number {
-			return -projectileSpeeds[currentLevel];
+		/** Projectile velocity along z (negative: towards the player). */
+		public function get projectileVelocityZ(): Number {
+			return -PROJECTILE_SPEEDS[level];
 		}
 
 		public function get isWaveEnabled(): Boolean {
-			return waveFlags[currentLevel];
+			return WAVE_FLAGS[level];
 		}
 
 		public function get isRotating(): Boolean {
-			return rotationFlags[currentLevel];
+			return ROTATION_FLAGS[level];
 		}
 
 		public function get isFreeRotating(): Boolean {
-			return freeRotationFlags[currentLevel];
+			return FREE_ROTATION_FLAGS[level];
 		}
 
-		public function get currentPlayerSpeed(): Number {
-			return characterSpeedArray[currentLevel];
+		public function get playerSpeed(): Number {
+			return PLAYER_SPEEDS[level];
 		}
 	}
 }

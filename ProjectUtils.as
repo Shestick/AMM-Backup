@@ -2,52 +2,41 @@
 
 	import flash.geom.Point;
 
-
 	public class ProjectUtils {
-		public static function toScreen(v: Vec3, offset: Vec3, scaleMod: Number, widthMod: Number, cfg: GameSettings): Point {
-			// applying local scale
-			var localX: Number = v.x * scaleMod;
-			var localY: Number = v.y * scaleMod;
-			var localZ: Number = v.z / widthMod;
-			/*trace("!!!", localX, localY, localZ);*/
 
-			// adding the global offset
-			var worldX: Number = localX + offset.x;
-			var worldY: Number = localY + offset.y;
-			var worldZ: Number = localZ + offset.z;
-			/*trace("!", worldX, worldY, worldZ);*/
+		/**
+		 * Projects a model-space vertex to screen space.
+		 * Model x/y are scaled by scaleMod, model z is divided by widthMod (mixed units; unified in step 3),
+		 * then the vertex is offset to its world position and perspective-divided.
+		 */
+		public static function toScreen(v: Vec3, offset: Vec3, scaleMod: Number, widthMod: Number): Point {
+			var worldX: Number = v.x * scaleMod + offset.x;
+			var worldY: Number = v.y * scaleMod + offset.y;
+			var worldZ: Number = v.z / widthMod + offset.z;
 
-			// creating a projection using focal modifier and screen distance as a base
-			var perspective: Number = cfg.focalModifier / (worldZ + cfg.screenDistance);
-			/*trace(perspective);*/
+			var perspective: Number = GameConfig.FOCAL / (worldZ + GameConfig.SCREEN_DISTANCE);
 
 			return new Point(
-				(worldX * perspective) + cfg.gameWidth / 2, -(worldY * perspective) + cfg.gameHeight / 2
+				worldX * perspective + GameConfig.GAME_WIDTH / 2,
+				-worldY * perspective + GameConfig.GAME_HEIGHT / 2
 			);
 		}
 
-		public static function frameLerp(value1: Number, value2: Number, speedModifier: Number) {
-
-		}
-
-		public static function randomize(number: Number, amount: Number): Number { //amount is 0..1, variance is +-(amount*100)%
+		/** number * (1 +- amount), uniformly distributed. */
+		public static function randomize(number: Number, amount: Number): Number {
 			return number * (1 + amount * (Math.random() - 0.5) * 2);
 		}
 
-		public static function UINTrandomize(number: uint, amount: Number = 1): uint {
+		/** Randomizes each RGB channel independently by +-amount (relative), clamped to 0..255. */
+		public static function randomizeColor(color: uint, amount: Number = 1): uint {
 			var result: uint = 0;
 
-			for (var i: int = 0; i < 3; i++) {
-				var shift: int = i * 8;
-				var byteValue: Number = (number >> shift) & 0xFF;
-
-				var randomized: Number = byteValue * (1 + amount * (Math.random() - 0.5) * 2);
-
-				var clampedByte: int = Math.round(randomized);
-				if (clampedByte < 0) clampedByte = 0;
-				else if (clampedByte > 255) clampedByte = 255;
-
-				result |= uint(clampedByte) << shift;
+			for (var shift: int = 0; shift < 24; shift += 8) {
+				var channel: Number = (color >> shift) & 0xFF;
+				var value: int = Math.round(randomize(channel, amount));
+				if (value < 0) value = 0;
+				else if (value > 255) value = 255;
+				result |= uint(value) << shift;
 			}
 
 			return result;

@@ -1,7 +1,10 @@
 // Stage instances that Animate auto-declares on Main (Publish Settings: "Automatically declare stage instances").
-// check.sh injects these into a scratch copy of Main.as so mxmlc can type-check it.
-public var txt_score:flash.text.TextField;
-public var txt_lives:flash.text.TextField;
-public var effects:flash.display.MovieClip;
-public var btn_start:flash.display.SimpleButton;
-public var btn_replay:flash.display.SimpleButton;
+// check.sh injects the import and var lines into a scratch copy of Main.as so mxmlc can type-check it.
+import flash.text.TextField;
+import flash.display.MovieClip;
+import flash.display.SimpleButton;
+public var txt_score:TextField;
+public var txt_lives:TextField;
+public var effects:MovieClip;
+public var btn_start:SimpleButton;
+public var btn_replay:SimpleButton;

@@ -1,288 +1,295 @@
 ﻿package {
 
-	import flash.display.*;
-	import flash.events.*;
-	import flash.text.*;
-	import flash.utils.*;
-	import flash.ui.Keyboard;
+	import flash.display.MovieClip;
+	import flash.display.Sprite;
+	import flash.events.Event;
+	import flash.events.KeyboardEvent;
+	import flash.events.MouseEvent; // used by the FLA frame scripts (they compile inside Main and share its imports)
 	import flash.geom.Point;
-
 	import flash.media.Sound;
 	import flash.media.SoundChannel;
 	import flash.media.SoundTransform;
+	import flash.ui.Keyboard;
+	import flash.utils.getTimer;
 
+	/**
+	 * Document class of OctaHero.fla.
+	 * FLA contract (see REFACTOR_LOG.md): frame "play" calls startGame(); the game jumps to "win"/"fail" when it ends;
+	 * stage instances txt_score, txt_lives, effects, btn_start, btn_replay are auto-declared by Animate.
+	 */
 	public class Main extends MovieClip {
 
-		private var gameMode: String = "start";
-		private var scoreWin: int = 1000;
-		private var playerScore: int;
-		private var playerLives: int;
-		private var lastTime: Number;
+		// Game modes
+		private static const MODE_START: String = "start";
+		private static const MODE_PLAY: String = "play";
+		private static const MODE_PAUSED: String = "paused";
+		private static const MODE_FINISHED: String = "finished";
+
+		// Rules
+		private static const START_LIVES: int = 3;
+		private static const BONUS_LIFE_EVERY: int = 10;  // points
+		private static const WIN_SCORE: int = 1000;       // reaching it ends the game immediately
+		private static const MIN_SCORE_TO_WIN: int = 70;  // when lives run out: below = fail, otherwise win
+		private static const SPAWN_CHANCE: Number = 0.9;  // per lane per wave
+		private static const SECOND_BREAKABLE_CHANCE: Number = 0.2;
+
+		// Player
+		private static const PLAYER_WIDTH: Number = 200;       // world units
+		private static const PLAYER_SPRITE_SIZE: Number = 650; // px, size of the hero artwork
+		private static const JUMP_SPEED: Number = 0.35;        // jump phase (rad) per frame
+		private static const JUMP_HEIGHT: Number = 80;
+		private static const SHADOW_ALPHA: Number = 0.75;
+
+		private static const MUSIC_VOLUME: Number = 0.25;
+		private static const MUSIC_LOOPS: int = 9999;
+
+		// Effects symbol frames
+		private static const EFFECT_BONUS_LIFE: int = 2;
+		private static const EFFECT_LOST_LIFE: int = 3;
+
+		private static const ORIGIN: Vec3 = new Vec3(0, 0, 0);
+
+		private var gameMode: String = MODE_START;
+		private var score: int;
+		private var lives: int;
+		private var lastTime: int;
 		private var timeSinceLastSpawn: Number;
-		private var spawnInterval: Number;
 
-		private var projectileArray: Array = new Array();
-		private var projectileArray2: Array = new Array();
+		private var difficulty: DifficultyManager = new DifficultyManager();
 
+		// Draw order back to front: floor, projectiles in front of the player, player, projectiles that passed the player.
 		private var backgroundLayer: Sprite = new Sprite();
 		private var projectileLayer: Sprite = new Sprite();
 		private var playerLayer: Sprite = new Sprite();
-		private var projectileLayer2: Sprite = new Sprite();
-		private var uiLayer: Sprite = new Sprite();
+		private var passedProjectileLayer: Sprite = new Sprite();
 
-		private var timeDiff: int;
-		private var settings: GameSettings = new GameSettings();
-		private var difficulty: DifficultyManager = new DifficultyManager();
+		private var projectiles: Array = [];       // z >= PLAYER_Z, in projectileLayer
+		private var passedProjectiles: Array = []; // z < PLAYER_Z, in passedProjectileLayer
 
-		private var spawnZ: Number = 35.0;
-		private var lineWidth: int = 300;
-
-		private var zeroVec: Vec3 = new Vec3(0, 0, 0);
-		private var spawnPoints: Array = [
-			new Vec3(-lineWidth * 3 / 2, -lineWidth / 2, spawnZ), new Vec3(-lineWidth / 2, -lineWidth / 2, spawnZ),
-			new Vec3(lineWidth / 2, -lineWidth / 2, spawnZ), new Vec3(lineWidth * 3 / 2, -lineWidth / 2, spawnZ)
-		];
-		private var playerPositions: Array = [
-			new Vec3(-lineWidth * 3 / 2, -lineWidth * 2 / 3, settings.screenDistance), new Vec3(-lineWidth / 2, -lineWidth * 2 / 3, settings.screenDistance),
-			new Vec3(lineWidth / 2, -lineWidth * 2 / 3, settings.screenDistance), new Vec3(lineWidth * 3 / 2, -lineWidth * 2 / 3, settings.screenDistance)
-		];
-
-		private var currentPlayerPos: Vec3 = playerPositions[0].clone();
-		private var targetPlayerPos: Vec3 = playerPositions[0].clone();
-		private var desiredPlayerWidth: int = 200;
-		private var playerMovieSize: int = 650;
-
-		private var player: MovieClip = new Hero();
-		private var playerSpeed: Number;
+		private var player: Hero = new Hero();
+		private var playerPos: Vec3 = new Vec3(GameConfig.laneX(0), GameConfig.PLAYER_Y, GameConfig.PLAYER_Z);
 		private var isJumping: Boolean = false;
-		private var jumpProgress: Number = 0;
-		private var jumpSpeed: Number = 0.35;
-		private var maxJumpHeight: Number = 80;
+		private var jumpPhase: Number = 0;
 
-		private var bgMusic: Sound = new MusicTrack();
+		private var music: Sound = new MusicTrack();
 		private var musicChannel: SoundChannel;
-		private var volume: SoundTransform = new SoundTransform();
-		
-		private var edgeModifiedColor: uint;
 
+		public function Main() {
+			super();
+		}
 
-		public function startGame() {
-			stopMusicTrack();
-			playMusicTrack();
-			if (stage) {
-				stage.focus = stage;
-			}
-			this.addEventListener(Event.ENTER_FRAME, gameLoop);
+		/** Called from the "play" frame script; also on every restart. */
+		public function startGame(): void {
+			playMusic();
+			if (stage) stage.focus = stage;
+			addEventListener(Event.ENTER_FRAME, gameLoop);
 			stage.addEventListener(KeyboardEvent.KEY_DOWN, onKeyPressed);
 
-			gameMode = "play";
-			difficulty.currentLevel = 0;
-			playerScore = 0;
-			playerLives = 3;
+			gameMode = MODE_PLAY;
+			difficulty.reset();
+			score = 0;
+			lives = START_LIVES;
 			lastTime = 0;
 			timeSinceLastSpawn = 0;
-			/*spawnInterval = difficulty.currentSpawnInterval;*/
 
-			currentPlayerPos = playerPositions[0].clone();
-			targetPlayerPos = playerPositions[0].clone()
-			player._currentLane = 0;
-			player.targetLane = 0;
+			playerPos.x = GameConfig.laneX(0);
+			player.reset();
 			isJumping = false;
-			jumpProgress = 0;
+			jumpPhase = 0;
 
 			addChild(backgroundLayer);
 			addChild(projectileLayer);
 			addChild(playerLayer);
-			addChild(projectileLayer2);
+			addChild(passedProjectileLayer);
 
-			spawnPlayer();
-			txt_lives.text = String(playerLives);
-			drawScene();
+			playerLayer.addChild(player);
+			updatePlayer();
+			updateHud();
+			drawFloor();
 		}
 
-		public function gameLoop(event: Event) {
-
-			// get time difference
+		private function gameLoop(e: Event): void {
 			if (lastTime == 0) lastTime = getTimer();
-			var timeDiff: int = getTimer() - lastTime;
-			lastTime += timeDiff;
+			var dt: int = getTimer() - lastTime;
+			lastTime += dt;
 
-			// only perform tasks if in play mode
-			if (gameMode == "play") {
-				playerSpeed = difficulty.currentPlayerSpeed;
-				currentPlayerPos.x += (targetPlayerPos.x - currentPlayerPos.x) * playerSpeed;
-				/*trace(currentPlayerPos.x);*/
+			if (gameMode != MODE_PLAY) return;
 
-				updatePlayer();
+			playerPos.x += (GameConfig.laneX(player.targetLane) - playerPos.x) * difficulty.playerSpeed;
+			updatePlayer();
 
-				timeSinceLastSpawn += timeDiff; //spawn intervals inside "play" mode to work with pause-debug
-				spawnInterval = difficulty.currentSpawnInterval;
-				if (timeSinceLastSpawn >= spawnInterval) {
-					onSpawnTick();
-					/*trace(spawnInterval);*/
-					timeSinceLastSpawn = 0;
-				}
-
-				for (var i: int = projectileArray.length - 1; i >= 0; i--) {
-					if (!projectileArray[i]) break;
-					if (projectileArray[i].location.z > spawnZ * 0.8) { //spawn fade-in(redo with eventlisteners?)
-
-						var rawAlpha: Number = (projectileArray[i].location.z - spawnZ) / (spawnZ * 0.8 - spawnZ);
-
-						projectileArray[i].alpha = Math.max(0, Math.min(1, rawAlpha));
-					}
-
-					if (projectileArray[i].location.z < settings.screenDistance) { //move to second array behind the player
-						projectileArray2.push(projectileArray[i]);
-						projectileLayer2.addChild(projectileArray[i]);
-						projectileArray[i].graphics.clear();
-						projectileArray.removeAt(i)
-					} else {
-						projectileArray[i].projectileUpdate(timeDiff);
-						if (gameMode != "play") return;
-					}
-				}
-
-				for (var j: int = projectileArray2.length - 1; j >= 0; j--) {
-					if (!projectileArray2[j]) break;
-					projectileArray2[j].alpha = ((projectileArray2[j].location.z - 1) / (settings.screenDistance - 1)); //fade-out
-
-					if (projectileArray2[j].location.z < 1) { //despawn
-						projectileArray2[j].graphics.clear();
-						projectileLayer2.removeChild(projectileArray2[j]);
-						projectileArray2.removeAt(j)
-					} else {
-						projectileArray2[j].projectileUpdate(timeDiff);
-					}
-				}
-				/*trace("!");*/
+			timeSinceLastSpawn += dt;
+			if (timeSinceLastSpawn >= difficulty.spawnInterval) {
+				spawnWave();
+				timeSinceLastSpawn = 0;
 			}
+
+			updateProjectiles(dt);
+			updatePassedProjectiles(dt);
 		}
 
-		private function onSpawnTick() {
-			edgeModifiedColor = ProjectUtils.UINTrandomize(settings.primaryColor)
-/*			trace(edgeModifiedColor);*/
-			var spawnedAmount: int = 0;
-			for (var i: int = 0; i < 4; i++) {
-				if (Math.random() < 0.9) {
-					var projectile: Octahedron = new Octahedron(settings, difficulty, spawnPoints[i], edgeModifiedColor);
-					projectileArray.push(projectile);
-					projectileLayer.addChild(projectile);
-					projectile.addEventListener("inInteractZone", checkPlayerCollision);
+		private function updateProjectiles(dt: int): void {
+			for (var i: int = projectiles.length - 1; i >= 0; i--) {
+				// A collision inside update() can end the game and empty the arrays mid-loop (fixed in step 4).
+				if (!projectiles[i]) break;
+				var octa: Octahedron = projectiles[i];
 
-					spawnedAmount += 1;
+				if (octa.location.z > GameConfig.FADE_IN_END_Z) {
+					var t: Number = (octa.location.z - GameConfig.SPAWN_Z) / (GameConfig.FADE_IN_END_Z - GameConfig.SPAWN_Z);
+					octa.alpha = Math.max(0, Math.min(1, t));
 				}
-			}
-			if (spawnedAmount > 0) {
-				projectileArray[projectileArray.length - spawnedAmount + (Math.floor(Math.random() * spawnedAmount))].setBreakable();
-			}
-			if ((spawnedAmount > 1) && (Math.random() > 0.8)) {
-				projectileArray[projectileArray.length - spawnedAmount + (Math.floor(Math.random() * spawnedAmount))].setBreakable();
-			}
 
-			projectileArray.sortOn("depth", Array.NUMERIC | Array.DESCENDING); //reindex the array to get a proper layer arrangement
-			for (var j: int = 0; j < projectileArray.length; j++) {
-				projectileLayer.setChildIndex(projectileArray[j], j);
-			}
-			/*			trace(projectileArray);*/
-
-		}
-
-		private function checkPlayerCollision(e: Event): void {
-			var octa: Octahedron = e.target as Octahedron;
-
-			if (player.hitTestObject(octa)) {
-
-				/*trace("Hit!");*/
-
-				octa.removeEventListener("inInteractZone", checkPlayerCollision);
-				octa.Collided = true;
-				if (octa.isBreakable) {
-					isJumping = true;
-					jumpProgress = 0;
-					playerScore += 1;
-					difficulty.updateScore(playerScore);
-					if (txt_score) txt_score.text = String(playerScore);
-					if (playerScore % 10 == 0) {
-						playerLives += 1;
-						if (txt_lives) txt_lives.text = String(playerLives);
-						if (effects) effects.gotoAndStop(2);
-					}
-					if (playerScore == scoreWin) {
-						gameMode = "finish";
-						clearUp();
-						gotoAndStop("win");
-						if (txt_lives) txt_lives.text = String(playerLives);
-						if (txt_score) txt_score.text = String(playerScore);
-					}
+				if (octa.location.z < GameConfig.PLAYER_Z) {
+					// Passed the player: move it to the layer drawn over the player. Skips this frame's update.
+					passedProjectiles.push(octa);
+					passedProjectileLayer.addChild(octa);
+					octa.graphics.clear();
+					projectiles.removeAt(i);
 				} else {
-					playerLives -= 1;
-					if (txt_lives) txt_lives.text = String(playerLives);
-					if (effects) effects.gotoAndStop(3);
-					octa.incorrectCollision();
-					if ((playerLives == 0) && (playerScore < 70)) {
-						gameMode = "finish";
-						clearUp();
-						gotoAndStop("fail");
-						if (txt_score) txt_score.text = String(playerScore);
-					} else if ((playerLives == 0) && (playerScore >= 70)) {
-						gameMode = "finish";
-						clearUp();
-						gotoAndStop("win");
-						if (txt_lives) txt_lives.text = String(playerLives);
-						if (txt_score) txt_score.text = String(playerScore);
-					}
+					octa.update(dt);
+					if (gameMode != MODE_PLAY) return;
 				}
 			}
+		}
+
+		private function updatePassedProjectiles(dt: int): void {
+			for (var i: int = passedProjectiles.length - 1; i >= 0; i--) {
+				if (!passedProjectiles[i]) break;
+				var octa: Octahedron = passedProjectiles[i];
+
+				// Fade out between the player and the camera.
+				octa.alpha = (octa.location.z - GameConfig.DESPAWN_Z) / (GameConfig.PLAYER_Z - GameConfig.DESPAWN_Z);
+
+				if (octa.location.z < GameConfig.DESPAWN_Z) {
+					octa.graphics.clear();
+					passedProjectileLayer.removeChild(octa);
+					passedProjectiles.removeAt(i);
+				} else {
+					octa.update(dt);
+				}
+			}
+		}
+
+		/** Spawns one projectile per lane with SPAWN_CHANCE; one (sometimes two) of the wave are breakable. */
+		private function spawnWave(): void {
+			var color: uint = ProjectUtils.randomizeColor(GameConfig.PRIMARY_COLOR);
+			var spawned: int = 0;
+
+			for (var lane: int = 0; lane < GameConfig.LANE_COUNT; lane++) {
+				if (Math.random() >= SPAWN_CHANCE) continue;
+
+				var start: Vec3 = new Vec3(GameConfig.laneX(lane), GameConfig.SPAWN_Y, GameConfig.SPAWN_Z);
+				var octa: Octahedron = new Octahedron(difficulty, start, color);
+				octa.addEventListener(Octahedron.IN_INTERACT_ZONE, onProjectileInInteractZone);
+				projectiles.push(octa);
+				projectileLayer.addChild(octa);
+				spawned++;
+			}
+
+			if (spawned > 0) {
+				randomFromWave(spawned).setBreakable();
+				if (spawned > 1 && Math.random() < SECOND_BREAKABLE_CHANCE) {
+					randomFromWave(spawned).setBreakable(); // may pick the same one again
+				}
+			}
+
+			// Far projectiles first, so nearer ones are drawn on top.
+			projectiles.sortOn("depth", Array.NUMERIC | Array.DESCENDING);
+			for (var i: int = 0; i < projectiles.length; i++) {
+				projectileLayer.setChildIndex(projectiles[i], i);
+			}
+		}
+
+		/** A random projectile among the last `waveSize` spawned. */
+		private function randomFromWave(waveSize: int): Octahedron {
+			return projectiles[projectiles.length - waveSize + Math.floor(Math.random() * waveSize)];
+		}
+
+		private function onProjectileInInteractZone(e: Event): void {
+			var octa: Octahedron = e.target as Octahedron;
+			if (!player.hitTestObject(octa)) return;
+
+			octa.removeEventListener(Octahedron.IN_INTERACT_ZONE, onProjectileInInteractZone);
+			octa.hit();
+
+			if (octa.isBreakable) {
+				onGoodHit();
+			} else {
+				onBadHit();
+			}
+		}
+
+		private function onGoodHit(): void {
+			isJumping = true;
+			jumpPhase = 0;
+			score++;
+			difficulty.updateScore(score);
+
+			if (score % BONUS_LIFE_EVERY == 0) {
+				lives++;
+				playEffect(EFFECT_BONUS_LIFE);
+			}
+			updateHud();
+
+			if (score == WIN_SCORE) endGame(true);
+		}
+
+		private function onBadHit(): void {
+			lives--;
+			playEffect(EFFECT_LOST_LIFE);
+			updateHud();
+
+			if (lives == 0) endGame(score >= MIN_SCORE_TO_WIN);
+		}
+
+		private function endGame(won: Boolean): void {
+			gameMode = MODE_FINISHED;
+			clearUp();
+			gotoAndStop(won ? "win" : "fail");
+			updateHud(); // the end frames have their own text fields
 		}
 
 		private function onKeyPressed(e: KeyboardEvent): void {
 			if (e.keyCode == Keyboard.SPACE) {
-				gameMode = (gameMode == "play") ? "debug" : "play";
+				gameMode = (gameMode == MODE_PLAY) ? MODE_PAUSED : MODE_PLAY;
 			}
 
-			if (gameMode != "play") return; // don't move until in play mode
+			if (gameMode != MODE_PLAY) return;
 
-			else if (e.keyCode == 37) {
+			if (e.keyCode == Keyboard.LEFT) {
 				player.moveLeft();
-				targetPlayerPos = playerPositions[player.targetLane];
-			} else if (e.keyCode == 39) {
+			} else if (e.keyCode == Keyboard.RIGHT) {
 				player.moveRight();
-				targetPlayerPos = playerPositions[player.targetLane];
 			}
 		}
 
-		private function drawScene(): void {
-			var floorLeftFar: Vec3 = new Vec3(-settings.floorX, settings.floorY, 100);
-			var floorRightFar: Vec3 = new Vec3(settings.floorX, settings.floorY, 100);
-			var floorRightClose: Vec3 = new Vec3(settings.floorX, settings.floorY, -(settings.screenDistance - 1));
-			var floorLeftClose: Vec3 = new Vec3(-settings.floorX, settings.floorY, -(settings.screenDistance - 1));
+		/** Text fields exist only on some frames, hence the null checks. */
+		private function updateHud(): void {
+			if (txt_score) txt_score.text = String(score);
+			if (txt_lives) txt_lives.text = String(lives);
+		}
 
-			var interactLeftFar: Vec3 = new Vec3(-settings.floorX, settings.floorY, settings.screenDistance + 1);
-			var interactRightFar: Vec3 = new Vec3(settings.floorX, settings.floorY, settings.screenDistance + 1);
-			var interactRightClose: Vec3 = new Vec3(settings.floorX, settings.floorY, settings.screenDistance - 1);
-			var interactLeftClose: Vec3 = new Vec3(-settings.floorX, settings.floorY, settings.screenDistance - 1);
-			/*var tmp = new Vec3(0, 0, 0);*/
+		private function playEffect(frame: int): void {
+			if (effects) effects.gotoAndStop(frame);
+		}
 
-			var p1: Point = ProjectUtils.toScreen(zeroVec, floorLeftFar, 1, 1, settings);
-			var p2: Point = ProjectUtils.toScreen(zeroVec, floorRightFar, 1, 1, settings);
-			var p3: Point = ProjectUtils.toScreen(zeroVec, floorRightClose, 1, 1, settings);
-			var p4: Point = ProjectUtils.toScreen(zeroVec, floorLeftClose, 1, 1, settings);
+		/** Floor and the green collision strip at the player's depth. */
+		private function drawFloor(): void {
+			var w: Number = GameConfig.FLOOR_HALF_WIDTH;
+			var y: Number = GameConfig.FLOOR_Y;
+			var zone: Number = GameConfig.INTERACT_HALF_DEPTH;
 
-			backgroundLayer.graphics.beginFill(0xDDDDDD, 1.0);
-			backgroundLayer.graphics.moveTo(p1.x, p1.y);
-			backgroundLayer.graphics.lineTo(p2.x, p2.y);
-			backgroundLayer.graphics.lineTo(p3.x, p3.y);
-			backgroundLayer.graphics.lineTo(p4.x, p4.y);
-			backgroundLayer.graphics.lineTo(p1.x, p1.y);
-			backgroundLayer.graphics.endFill();
+			drawFloorQuad(-w, w, y, GameConfig.FLOOR_FAR_Z, GameConfig.FLOOR_NEAR_Z, GameConfig.FLOOR_COLOR);
+			drawFloorQuad(-w, w, y, GameConfig.PLAYER_Z + zone, GameConfig.PLAYER_Z - zone, GameConfig.INTERACT_ZONE_COLOR);
+		}
 
-			p1 = ProjectUtils.toScreen(zeroVec, interactLeftFar, 1, 1, settings);
-			p2 = ProjectUtils.toScreen(zeroVec, interactRightFar, 1, 1, settings);
-			p3 = ProjectUtils.toScreen(zeroVec, interactRightClose, 1, 1, settings);
-			p4 = ProjectUtils.toScreen(zeroVec, interactLeftClose, 1, 1, settings);
+		private function drawFloorQuad(x1: Number, x2: Number, y: Number, farZ: Number, nearZ: Number, color: uint): void {
+			var p1: Point = ProjectUtils.toScreen(ORIGIN, new Vec3(x1, y, farZ), 1, 1);
+			var p2: Point = ProjectUtils.toScreen(ORIGIN, new Vec3(x2, y, farZ), 1, 1);
+			var p3: Point = ProjectUtils.toScreen(ORIGIN, new Vec3(x2, y, nearZ), 1, 1);
+			var p4: Point = ProjectUtils.toScreen(ORIGIN, new Vec3(x1, y, nearZ), 1, 1);
 
-			backgroundLayer.graphics.beginFill(0x00DD00, 1.0);
+			backgroundLayer.graphics.beginFill(color, 1);
 			backgroundLayer.graphics.moveTo(p1.x, p1.y);
 			backgroundLayer.graphics.lineTo(p2.x, p2.y);
 			backgroundLayer.graphics.lineTo(p3.x, p3.y);
@@ -291,109 +298,74 @@
 			backgroundLayer.graphics.endFill();
 		}
 
-		private function spawnPlayer(): void {
-			playerLayer.addChild(player);
-			player.gotoAndStop(0);
-			updatePlayer();
-		}
-
-		private function updatePlayer() {
-			var jumpOffsetY: Number = 0;
-			var playerPosJumpAccounted: Vec3 = currentPlayerPos.clone();
+		/** Places and scales the hero sprite (with jump offset) and draws its shadow line on the floor. */
+		private function updatePlayer(): void {
+			var drawPos: Vec3 = playerPos.clone();
 
 			if (isJumping) {
-				jumpProgress += jumpSpeed;
-
-				jumpOffsetY = Math.sin(jumpProgress) * maxJumpHeight;
-				playerPosJumpAccounted.y = currentPlayerPos.y + jumpOffsetY;
-
-				if (jumpProgress >= Math.PI) {
+				jumpPhase += JUMP_SPEED;
+				drawPos.y += Math.sin(jumpPhase) * JUMP_HEIGHT;
+				if (jumpPhase >= Math.PI) {
 					isJumping = false;
-					jumpProgress = 0;
-					jumpOffsetY = 0;
+					jumpPhase = 0;
 				}
 			}
 
-			player.currentLane = Math.round((currentPlayerPos.x / lineWidth) + 1.5);
-			/*trace(player.currentLane);*/
-			/*trace(currentPlayerPos.x, currentPlayerPos.y, currentPlayerPos.z);*/
-			var currentProjectedPlayerPos: Point = ProjectUtils.toScreen(zeroVec, playerPosJumpAccounted, 1, 1, settings);
+			player.currentLane = GameConfig.laneAt(playerPos.x);
 
-			player.x = currentProjectedPlayerPos.x;
-			player.y = currentProjectedPlayerPos.y;
-			/*trace(currentProjectedPlayerPos.x, currentProjectedPlayerPos.y);*/
+			var screenPos: Point = ProjectUtils.toScreen(ORIGIN, drawPos, 1, 1);
+			player.x = screenPos.x;
+			player.y = screenPos.y;
 
-			var playerScale: Number = (desiredPlayerWidth / playerMovieSize) * settings.focalModifier / (currentPlayerPos.z + settings.screenDistance);
+			var scale: Number = (PLAYER_WIDTH / PLAYER_SPRITE_SIZE) * GameConfig.FOCAL / (playerPos.z + GameConfig.SCREEN_DISTANCE);
+			player.scaleX = scale;
+			player.scaleY = scale;
 
-			player.scaleX = playerScale;
-			player.scaleY = playerScale;
-			/*trace(playerMovieSize*playerScale, playerScale);*/
-
-			var shadowPoint1: Vec3 = new Vec3(currentPlayerPos.x - desiredPlayerWidth / 2, settings.floorY, settings.screenDistance);
-			var shadowPoint2: Vec3 = new Vec3(currentPlayerPos.x + desiredPlayerWidth / 2, settings.floorY, settings.screenDistance);
-			var shadowProjectedPoint1: Point = ProjectUtils.toScreen(zeroVec, shadowPoint1, 1, 1, settings);
-			var shadowProjectedPoint2: Point = ProjectUtils.toScreen(zeroVec, shadowPoint2, 1, 1, settings);
-			/*trace(shadowProjectedPoint1.x, shadowProjectedPoint2.x);*/
+			var shadowLeft: Point = ProjectUtils.toScreen(ORIGIN,
+				new Vec3(playerPos.x - PLAYER_WIDTH / 2, GameConfig.FLOOR_Y, GameConfig.PLAYER_Z), 1, 1);
+			var shadowRight: Point = ProjectUtils.toScreen(ORIGIN,
+				new Vec3(playerPos.x + PLAYER_WIDTH / 2, GameConfig.FLOOR_Y, GameConfig.PLAYER_Z), 1, 1);
 
 			playerLayer.graphics.clear();
-			playerLayer.graphics.lineStyle(1, settings.primaryColor, 0.75);
-			playerLayer.graphics.moveTo(shadowProjectedPoint1.x, shadowProjectedPoint1.y);
-			playerLayer.graphics.lineTo(shadowProjectedPoint2.x, shadowProjectedPoint2.y);
+			playerLayer.graphics.lineStyle(1, GameConfig.PRIMARY_COLOR, SHADOW_ALPHA);
+			playerLayer.graphics.moveTo(shadowLeft.x, shadowLeft.y);
+			playerLayer.graphics.lineTo(shadowRight.x, shadowRight.y);
 		}
 
-		private function playMusicTrack() {
-			if (musicChannel) {
-				musicChannel.stop();
-			}
-			musicChannel = bgMusic.play(0, 9999);
-		
-			if (musicChannel != null) {
-				volume.volume = 0.25;
-				musicChannel.soundTransform = volume;
-			}
+		private function playMusic(): void {
+			stopMusic();
+			musicChannel = music.play(0, MUSIC_LOOPS);
+			if (musicChannel) musicChannel.soundTransform = new SoundTransform(MUSIC_VOLUME);
 		}
 
-		private function stopMusicTrack(): void {
+		private function stopMusic(): void {
 			if (musicChannel) {
 				musicChannel.stop();
 				musicChannel = null;
 			}
 		}
 
+		/** Removes everything the game added; the end frames are shown over an empty stage. */
 		private function clearUp(): void {
-			var i: int;
+			removeProjectiles(projectiles, projectileLayer);
+			removeProjectiles(passedProjectiles, passedProjectileLayer);
 
-			for (i = projectileArray.length - 1; i >= 0; i--) {
-				var octa1: Octahedron = projectileArray[i];
-				octa1.removeEventListener("inInteractZone", checkPlayerCollision);
-				octa1.graphics.clear();
-				if (projectileLayer.contains(octa1)) {
-					projectileLayer.removeChild(octa1);
-				}
-			}
-			projectileArray.length = 0;
-
-			for (i = projectileArray2.length - 1; i >= 0; i--) {
-				var octa2: Octahedron = projectileArray2[i];
-				octa2.removeEventListener("inInteractZone", checkPlayerCollision);
-				octa2.graphics.clear();
-				if (projectileLayer2.contains(octa2)) {
-					projectileLayer2.removeChild(octa2);
-				}
-			}
-			projectileArray2.length = 0;
-
-			if (playerLayer.contains(player)) {
-				playerLayer.removeChild(player);
-			}
-
+			if (playerLayer.contains(player)) playerLayer.removeChild(player);
 			playerLayer.graphics.clear();
-
 			backgroundLayer.graphics.clear();
 
-			this.removeEventListener(Event.ENTER_FRAME, gameLoop);
+			removeEventListener(Event.ENTER_FRAME, gameLoop);
 			stage.removeEventListener(KeyboardEvent.KEY_DOWN, onKeyPressed);
-			stopMusicTrack();
+			stopMusic();
+		}
+
+		private function removeProjectiles(list: Array, layer: Sprite): void {
+			for each (var octa: Octahedron in list) {
+				octa.removeEventListener(Octahedron.IN_INTERACT_ZONE, onProjectileInInteractZone);
+				octa.graphics.clear();
+				if (layer.contains(octa)) layer.removeChild(octa);
+			}
+			list.length = 0;
 		}
 	}
 }

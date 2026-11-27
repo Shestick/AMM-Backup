@@ -1,0 +1,4 @@
+*.sh text eol=lf
+*.as text
+*.md text
+*.fla binary

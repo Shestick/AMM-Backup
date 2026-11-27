@@ -19,11 +19,18 @@ python - "$OUT/src/Main.as" "$ROOT/tools/stubs/StageInstances.txt" <<'PY'
 import sys, re
 main, inst = sys.argv[1], sys.argv[2]
 src = open(main, encoding='utf-8-sig').read()
-decl = '\n'.join(l for l in open(inst, encoding='utf-8').read().splitlines() if l.startswith('public var'))
+lines = open(inst, encoding='utf-8').read().splitlines()
+imports = '\n'.join(l for l in lines if l.startswith('import '))
+decl = '\n'.join(l for l in lines if l.startswith('public var'))
 src, n = re.subn(r'(class\s+Main\b[^{]*\{)', lambda m: m.group(1) + '\n' + decl + '\n', src, count=1)
 assert n == 1, 'class Main not found'
+src, n = re.subn(r'(package\s*\{)', lambda m: m.group(1) + '\n' + imports + '\n', src, count=1)
+assert n == 1, 'package block not found'
 open(main, 'w', encoding='utf-8').write(src)
 PY
+
+# Compile the FLA's frame scripts inside their classes, like Animate does
+python "$ROOT/tools/inject_frame_scripts.py" "$ROOT/OctaHero.fla" "$OUT/src"
 
 w() { cygpath -w "$1"; }
 "$JAVA" -Xmx512m -jar "$(w "$AS3/bin/mxmlc.jar")" \
