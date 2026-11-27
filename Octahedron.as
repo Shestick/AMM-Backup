@@ -8,7 +8,7 @@
 	/**
 	 * Projectile: a wireframe truncated octahedron (24 vertices, 36 edges) with a floor shadow.
 	 * Holds its own motion, rotation and drawing; Main drives it through update() and checks collisions.
-	 * No allocation after construction.
+	 * Pooled (see ProjectileManager): no allocation after construction.
 	 */
 	public class Octahedron extends Sprite {
 
@@ -57,30 +57,30 @@
 		// drawPath commands for the vertex dots: one closed square per vertex. Shared, never modified.
 		private static const DOT_COMMANDS: Vector.<int> = buildDotCommands();
 
-		public var location: Vec3;
+		public var location: Vec3 = new Vec3();
 		/** Sort key for draw order: view depth (camera looks along +z, so this is location.z). */
 		public var depth: Number;
-		public var isBreakable: Boolean = false;
+		public var isBreakable: Boolean;
 
 		private var camera: Camera;
-		private var _isHit: Boolean = false;
+		private var _isHit: Boolean;
 		private var baseY: Number;
 		private var velocityZ: Number;
 		private var edgeColor: uint;
 
-		private var scale: Number = MODEL_SCALE;
-		private var hitRatio: Number = 1;
+		private var scale: Number;
+		private var hitRatio: Number;
 		private var hitZ: Number;
 
 		private var isWaving: Boolean;
-		private var wavePhase: Number = Math.random() * Math.PI * 2;
+		private var wavePhase: Number;
 
 		private var isRotating: Boolean;
-		private var rotationAngle: Number = 0;
+		private var rotationAngle: Number;
 
 		private var isFreeRotating: Boolean;
 		private var orientation: Quaternion = new Quaternion();
-		private var rotationAxis: Vec3;                     // unit length
+		private var rotationAxis: Vec3 = new Vec3();        // unit length
 		private var deltaRotation: Quaternion = new Quaternion();
 
 		// Per-vertex and per-edge buffers, allocated once.
@@ -93,22 +93,36 @@
 		private var worldVertex: Vec3 = new Vec3();
 		private var screenPoint: Point = new Point();
 
-		public function Octahedron(camera: Camera, difficulty: DifficultyManager, start: Vec3, color: uint) {
+		/** Allocates the buffers only; the projectile is set up by reset() each time it is taken from the pool. */
+		public function Octahedron(camera: Camera) {
 			this.camera = camera;
+			for (var i: int = 0; i < VERTEX_COUNT; i++) {
+				rotatedVertices[i] = new Vec3();
+			}
+		}
+
+		/** (Re)initializes every piece of state for a fresh flight from (x, y, z), then draws it. No allocation. */
+		public function reset(x: Number, y: Number, z: Number, color: uint, difficulty: DifficultyManager): void {
+			location.set(x, y, z);
+			depth = z;
+			baseY = y;
 			edgeColor = color;
-			location = start.clone();
-			depth = location.z;
-			baseY = location.y;
+			isBreakable = false;
+			_isHit = false;
+			scale = MODEL_SCALE;
+			hitRatio = 1;
+			hitZ = z;
+
 			velocityZ = ProjectUtils.randomize(difficulty.projectileVelocityZ, SPEED_VARIANCE);
 			isWaving = difficulty.isWaveEnabled;
 			isRotating = difficulty.isRotating;
 			isFreeRotating = difficulty.isFreeRotating;
-			rotationAxis = new Vec3(Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1);
-			rotationAxis.normalize();
 
-			for (var i: int = 0; i < VERTEX_COUNT; i++) {
-				rotatedVertices[i] = new Vec3();
-			}
+			wavePhase = Math.random() * Math.PI * 2;
+			rotationAngle = 0;
+			orientation.setIdentity();
+			rotationAxis.set(Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1);
+			rotationAxis.normalize();
 
 			updateAlpha();
 			draw();

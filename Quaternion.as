@@ -15,6 +15,13 @@
 			this.z = z;
 		}
 
+		public function setIdentity(): void {
+			w = 1;
+			x = 0;
+			y = 0;
+			z = 0;
+		}
+
 		/** Sets this to the rotation by angle (radians) around unitAxis, which must be normalized. No allocation. */
 		public function setAxisAngle(unitAxis: Vec3, angle: Number): void {
 			var halfAngle: Number = angle * 0.5;
