@@ -21,3 +21,6 @@ bin-release/
 *.exe
 *.rar
 *.zip
+
+# Animate crash-recovery copies
+RECOVER_*.fla
