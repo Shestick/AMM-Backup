@@ -10,8 +10,8 @@ package engine {
 	 * - isDown(key): held right now (for continuous controls such as WASD).
 	 * - consumePresses(key): how many fresh presses since the last call (for discrete actions). Several presses in one
 	 *   frame are all counted. OS auto-repeat of a held key is NOT a new press.
-	 * - consumeDragX/Y(): mouse movement (px) while the left button is held, since the last call (drag-to-look; the
-	 *   windowed player cannot lock the cursor, see REFACTOR_LOG.md).
+	 * - consumeDragX/Y(): mouse movement (px) since the last call. With the cursor locked (stage.mouseLock, fullscreen
+	 *   only) every movement counts; otherwise only movement while the left button is held (drag-to-look fallback).
 	 */
 	public class Input {
 
@@ -100,7 +100,11 @@ package engine {
 		}
 
 		private function onMouseMove(e: MouseEvent): void {
-			if (mouseHeld) {
+			if (stage.mouseLock) {
+				// Locked cursor (fullscreen): the pointer stays put, the event carries the raw movement.
+				dragX += e.movementX;
+				dragY += e.movementY;
+			} else if (mouseHeld) {
 				dragX += e.stageX - lastMouseX;
 				dragY += e.stageY - lastMouseY;
 			}
