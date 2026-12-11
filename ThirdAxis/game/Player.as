@@ -13,7 +13,8 @@ package game {
 
 		public static const RADIUS: Number = 60;
 		public static const EYE_HEIGHT: Number = 170;
-		private static const WALK_SPEED: Number = 900; // world units / s
+		// World units / s. Must stay below RADIUS / longest step: 1170 * 0.05 s = 58.5 < 60, so a wall cannot be skipped.
+		private static const WALK_SPEED: Number = 1170;
 
 		/** Feet position (y = floor). */
 		public var position: Vec3 = new Vec3();

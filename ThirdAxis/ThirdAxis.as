@@ -40,7 +40,7 @@ package {
 	public class ThirdAxis extends MovieClip {
 
 		/** Level files by level number (index 0 unused). null = not built yet: its button is disabled. */
-		private static const LEVEL_FILES: Array = [null, null, "data/level2.json", null];
+		private static const LEVEL_FILES: Array = [null, "data/level1.json", "data/level2.json", null];
 		private static const MAX_DT: Number = 50; // ms; longest simulated step (see Player: step < radius)
 		private static const MOUSE_SETTLE: Number = 100; // ms of mouse movement ignored after locking the cursor
 
@@ -107,7 +107,12 @@ package {
 			if (input.consumePresses(Keyboard.P) > 0) pauseGame();
 			else if (input.consumePresses(Keyboard.F7) > 0) die();
 			else if (input.consumePresses(Keyboard.F8) > 0) finishLevel();
-			else gameView.update(dt, input, settings.radiansPerPixel);
+			else {
+				gameView.reduceFlashes = settings.reduceFlashes;
+				gameView.update(dt, input, settings.radiansPerPixel);
+				if (gameView.isDead) die();
+				else if (gameView.isComplete) finishLevel();
+			}
 		}
 
 		// ---------------------------------------------------------------- keys, fullscreen, cursor
@@ -198,7 +203,7 @@ package {
 			resumeGame();
 		}
 
-		/** Stand-in until lives and damage exist: F7. */
+		/** Out of lives (or F7 for testing). */
 		private function die(): void {
 			state = OVER;
 			gameView.setPaused(true);
@@ -208,12 +213,13 @@ package {
 			screens.onClick("btn_quit", showTitle);
 		}
 
-		/** Stand-in until the level goal exists: F8. Only the time is real so far. */
+		/** Level goal reached (or F8 for testing). Accuracy, parries and rank come with the parry. */
 		private function finishLevel(): void {
 			state = OVER;
 			gameView.setPaused(true);
 			captureMouse(false);
-			results = {time: formatTime(gameView.levelTime), accuracy: "-", parries: "-", damage: "-", rank: "-"};
+			results = {time: formatTime(gameView.levelTime), accuracy: "-", parries: "-",
+				damage: String(gameView.damageTaken), rank: "-"};
 			showResults();
 		}
 
@@ -254,7 +260,7 @@ package {
 		}
 
 		private function onPlay(e: Event): void {
-			startLevel(nextBuiltLevel(0)); // level 1 once it exists
+			startLevel(nextBuiltLevel(0));
 		}
 
 		private function onQuit(e: Event): void {

@@ -27,7 +27,7 @@ package world {
 		private static const EDGE_WIDTH: Number = 1.5;
 		/** Walls fade into this colour with view depth, fully at FOG_DISTANCE. */
 		public static const FOG_COLOR: uint = 0xE8E8E8;
-		private static const FOG_DISTANCE: Number = 9000;
+		public static const FOG_DISTANCE: Number = 13500;
 		private static const MARKER_COLORS: Object = { start: 0x777777, warden: 0xBB0000, key: 0xE0B000, door: 0x8A6A2E, exit: 0x2060C0 };
 
 		private var map: GridMap;
@@ -71,10 +71,15 @@ package world {
 			setPoly(0, 0, 0, w, 0, 0, w, 0, d, 0, 0, d);
 			fillPoly(g, camera, FLOOR_COLOR, false);
 
+			// Grid lines only within FOG_DISTANCE of the camera (a square window, clipped to the map): further out they
+			// would be invisible in the fog anyway, but still cost the rasterizer, all converging into a few pixels.
+			var s0: Number = map.cellSize;
+			var minX: Number = Math.max(0, camera.position.x - FOG_DISTANCE), maxX: Number = Math.min(w, camera.position.x + FOG_DISTANCE);
+			var minZ: Number = Math.max(0, camera.position.z - FOG_DISTANCE), maxZ: Number = Math.min(d, camera.position.z + FOG_DISTANCE);
 			g.lineStyle(1, GRID_COLOR, GRID_ALPHA);
 			var i: int;
-			for (i = 0; i <= map.cols; i++) line(g, camera, i * map.cellSize, 0, i * map.cellSize, d);
-			for (i = 0; i <= map.rows; i++) line(g, camera, 0, i * map.cellSize, w, i * map.cellSize);
+			for (i = Math.ceil(minX / s0); i * s0 <= maxX; i++) line(g, camera, i * s0, minZ, i * s0, maxZ);
+			for (i = Math.ceil(minZ / s0); i * s0 <= maxZ; i++) line(g, camera, minX, i * s0, maxX, i * s0);
 			g.lineStyle();
 
 			var s: Number = map.cellSize * 0.25;
@@ -95,15 +100,16 @@ package world {
 			for (i = 0; i < openCells.length; i++) {
 				var cell: int = openCells[i];
 				var col: int = cell % map.cols, row: int = int(cell / map.cols);
-				// Skip cells entirely behind the camera (centre further back than half the cell's diagonal).
+				// Skip cells entirely behind the camera (centre further back than half the cell's diagonal), and cells
+				// entirely beyond the fog (their walls would be drawn in exactly the background colour).
 				var cx: Number = (col + 0.5) * map.cellSize, cz: Number = (map.rows - row - 0.5) * map.cellSize;
-				if (camera.depthOfXYZ(cx, map.wallHeight / 2, cz) < -map.cellSize) continue;
+				var cellDepth: Number = camera.depthOfXYZ(cx, map.wallHeight / 2, cz);
+				if (cellDepth < -map.cellSize || cellDepth > FOG_DISTANCE + map.cellSize) continue;
 				var dist: int = Math.abs(col - camCol) + Math.abs(row - camRow);
 				buckets[Math.min(dist, buckets.length - 1)].push(i);
 			}
 
 			facesDrawn = 0;
-			g.lineStyle(EDGE_WIDTH, EDGE_COLOR);
 			for (var b: int = buckets.length - 1; b >= 0; b--) {
 				var list: Vector.<int> = buckets[b];
 				for (j = 0; j < list.length; j++) {
@@ -114,6 +120,8 @@ package world {
 						if ((camCoord - facePlane[f]) * faceSide[f] >= 0) continue; // turned away
 						for (var k: int = 0; k < 12; k++) poly[k] = faceCorners[f * 12 + k];
 						var depth: Number = camera.depthOfXYZ((poly[0] + poly[6]) / 2, map.wallHeight / 2, (poly[2] + poly[8]) / 2);
+						// Outlines fade into the fog like the fill: unfogged, distant edges merged into a black band.
+						g.lineStyle(EDGE_WIDTH, fog(EDGE_COLOR, depth));
 						fillPoly(g, camera, fog(faceColor[f], depth), true);
 						facesDrawn++;
 					}
@@ -140,7 +148,8 @@ package world {
 			g.lineTo(pb.x, pb.y);
 		}
 
-		private function fog(color: uint, depth: Number): uint {
+		/** color moved linearly towards FOG_COLOR with view depth: fully at FOG_DISTANCE. Shared by everything drawn in the world. */
+		public static function fog(color: uint, depth: Number): uint {
 			var t: Number = Math.max(0, Math.min(1, depth / FOG_DISTANCE));
 			return mixChannel(color, 16, t) | mixChannel(color, 8, t) | mixChannel(color, 0, t);
 		}
